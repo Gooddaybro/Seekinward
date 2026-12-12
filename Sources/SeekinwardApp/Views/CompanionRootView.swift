@@ -4,6 +4,7 @@ import SwiftUI
 struct CompanionRootView: View {
     @Bindable var store: AgentStateStore
     let onDockPreset: (DockPreset) -> Void
+    let onHide: () -> Void
 
     private var horizontalAlignment: HorizontalAlignment {
         store.alignLeading ? .leading : .trailing
@@ -27,6 +28,10 @@ struct CompanionRootView: View {
             store.isHovered = hovering
         }
         .contextMenu {
+            Button(hideMenuTitle) {
+                onHide()
+            }
+
             Button(store.displayMode == .pet ? "切换为极简悬浮胶囊" : "切换为像素小机器人") {
                 store.displayMode = (store.displayMode == .pet) ? .capsule : .pet
             }
@@ -107,35 +112,64 @@ struct CompanionRootView: View {
         }
     }
 
+    private var hideMenuTitle: String {
+        store.hotKeyPreset == .disabled
+            ? "隐藏桌面小机器人"
+            : "隐藏桌面小机器人 (\(store.hotKeyPreset.shortDisplay))"
+    }
+
     @ViewBuilder
     private var mainCompanion: some View {
-        switch store.displayMode {
-        case .pet:
-            PixelRobotView(
-                state: store.effectiveVisualState,
-                accentColor: store.primarySource.accentColor,
-                size: store.robotSize.points,
-                unreadCount: store.unreadNotifications.count,
-                isHovered: store.isHovered
-            )
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) {
-                store.activatePrimaryOrAntigravity()
-            }
-            .help("拖拽停靠边缘或刘海 · 双击唤起窗口 · 右键切换形态")
-
-        case .capsule:
-            CapsuleStatusView(
-                state: store.effectiveVisualState,
-                primarySource: store.primarySource,
-                statusText: store.capsuleStatusText,
-                unreadCount: store.unreadNotifications.count,
-                isHovered: store.isHovered,
-                onTap: {
+        ZStack(alignment: .topLeading) {
+            switch store.displayMode {
+            case .pet:
+                PixelRobotView(
+                    state: store.effectiveVisualState,
+                    accentColor: store.primarySource.accentColor,
+                    size: store.robotSize.points,
+                    unreadCount: store.unreadNotifications.count,
+                    isHovered: store.isHovered
+                )
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
                     store.activatePrimaryOrAntigravity()
                 }
-            )
-            .help("拖拽停靠刘海下方或角落 · 点击唤起窗口 · 右键切换形态")
+                .help("拖拽停靠边缘或刘海 · 双击唤起窗口 · 左上角按钮或 \(store.hotKeyPreset.shortDisplay) 隐藏")
+
+            case .capsule:
+                CapsuleStatusView(
+                    state: store.effectiveVisualState,
+                    primarySource: store.primarySource,
+                    statusText: store.capsuleStatusText,
+                    unreadCount: store.unreadNotifications.count,
+                    isHovered: store.isHovered,
+                    onTap: {
+                        store.activatePrimaryOrAntigravity()
+                    }
+                )
+                .help("拖拽停靠刘海下方或角落 · 点击唤起窗口 · 左上角按钮或 \(store.hotKeyPreset.shortDisplay) 隐藏")
+            }
+
+            // Hover-revealed quick hide button on top-left corner
+            Button(action: onHide) {
+                Image(systemName: "eye.slash.fill")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .frame(width: 20, height: 20)
+                    .background(
+                        Circle()
+                            .fill(Color.black.opacity(0.68))
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8))
+                    )
+                    .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
+            }
+            .buttonStyle(.plain)
+            .offset(x: -5, y: -5)
+            .opacity(store.isHovered ? 1 : 0)
+            .scaleEffect(store.isHovered ? 1 : 0.8)
+            .animation(.easeOut(duration: 0.15), value: store.isHovered)
+            .allowsHitTesting(store.isHovered)
+            .help(hideMenuTitle)
         }
     }
 }

@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         setupPanel()
         setupMenuBar()
         setupCallbacks()
+        setupGlobalHotKey()
         observeFrontmostAppChanges()
         startSocketServer()
 
@@ -35,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
             self.workspaceObserver = nil
         }
+        GlobalHotKeyManager.shared.unregister()
         socketServer?.stop()
     }
 
@@ -59,10 +61,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel = FloatingPanel(contentRect: NSRect(origin: .zero, size: initialSize))
         panel.delegate = self
 
-        let rootView = CompanionRootView(store: store) { [weak self] preset in
-            guard let self else { return }
-            self.panel.dock(to: preset, mode: self.store.displayMode)
-        }
+        let rootView = CompanionRootView(
+            store: store,
+            onDockPreset: { [weak self] preset in
+                guard let self else { return }
+                self.panel.dock(to: preset, mode: self.store.displayMode)
+            },
+            onHide: { [weak self] in
+                self?.setPanelHidden(true)
+            }
+        )
         let hostingView = NSHostingView(rootView: rootView)
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
@@ -86,6 +94,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         store.onFullScreenBehaviorChanged = { [weak self] hide in
             self?.panel.setHideInFullScreen(hide)
         }
+        store.onHotKeyPresetChanged = { preset in
+            GlobalHotKeyManager.shared.register(preset: preset)
+        }
+        store.onAutoShowRequested = { [weak self] in
+            self?.setPanelHidden(false)
+        }
+    }
+
+    private func setupGlobalHotKey() {
+        GlobalHotKeyManager.shared.onTrigger = { [weak self] in
+            self?.togglePanelVisibility()
+        }
+        GlobalHotKeyManager.shared.register(preset: store.hotKeyPreset)
     }
 
     private func startSocketServer() {
@@ -162,12 +183,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func updateStatusItemAppearance() {
         guard let button = statusItem.button else { return }
-        let symbolName: String = switch store.effectiveVisualState {
-        case .error: "exclamationmark.bubble.fill"
-        case .waiting: "hand.raised.fill"
-        case .done: "sparkles"
-        case .working, .thinking: "cpu.fill"
-        case .idle: "cpu"
+        let symbolName: String
+        if store.isPanelHidden {
+            symbolName = store.unreadNotifications.isEmpty ? "eye.slash" : "bell.badge.fill"
+        } else {
+            symbolName = switch store.effectiveVisualState {
+            case .error: "exclamationmark.bubble.fill"
+            case .waiting: "hand.raised.fill"
+            case .done: "sparkles"
+            case .working, .thinking: "cpu.fill"
+            case .idle: "cpu"
+            }
         }
         if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Seekinward") {
             image.isTemplate = true
@@ -181,8 +207,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         updateStatusItemAppearance()
         let menu = NSMenu()
 
+        // Primary Show / Hide toggle right at the top for instant access
+        let hotkeySuffix = store.hotKeyPreset == .disabled ? "" : " (\(store.hotKeyPreset.shortDisplay))"
+        let toggleTitle = store.isPanelHidden
+            ? "显示桌面小机器人\(hotkeySuffix)"
+            : "隐藏桌面小机器人\(hotkeySuffix)"
+        let topToggleItem = NSMenuItem(
+            title: toggleTitle,
+            action: #selector(togglePanelVisibility),
+            keyEquivalent: ""
+        )
+        topToggleItem.target = self
+        menu.addItem(topToggleItem)
+
         // Status Header
-        let statusTitle = "状态：\(store.capsuleStatusText)"
+        let hiddenHint = store.isPanelHidden ? "（已隐藏）" : ""
+        let statusTitle = "状态：\(store.capsuleStatusText)\(hiddenHint)"
         let statusMenuItem = NSMenuItem(title: statusTitle, action: nil, keyEquivalent: "")
         statusMenuItem.isEnabled = false
         menu.addItem(statusMenuItem)
@@ -270,6 +310,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         targetRoot.submenu = targetRootMenu
         menu.addItem(targetRoot)
 
+        // Global HotKey Submenu
+        let hotKeyMenu = NSMenu()
+        for preset in HotKeyPreset.allCases {
+            let item = NSMenuItem(title: preset.label, action: #selector(selectHotKeyPreset(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = preset.rawValue
+            item.state = (store.hotKeyPreset == preset) ? .on : .off
+            hotKeyMenu.addItem(item)
+        }
+        let hotKeyRoot = NSMenuItem(title: "隐藏/呼出快捷键 (\(store.hotKeyPreset.shortDisplay))", action: nil, keyEquivalent: "")
+        hotKeyRoot.submenu = hotKeyMenu
+        menu.addItem(hotKeyRoot)
+
+        // Auto-show when hidden toggle
+        let autoShowItem = NSMenuItem(
+            title: "隐藏时有新提醒自动现身",
+            action: #selector(toggleAutoShowOnAlert),
+            keyEquivalent: ""
+        )
+        autoShowItem.target = self
+        autoShowItem.state = store.autoShowOnAlertWhenHidden ? .on : .off
+        menu.addItem(autoShowItem)
+
         // Fullscreen toggle
         let fsItem = NSMenuItem(title: "全屏应用时自动隐藏", action: #selector(toggleHideInFullScreen), keyEquivalent: "")
         fsItem.target = self
@@ -320,14 +383,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         menu.addItem(.separator())
 
-        let togglePanelItem = NSMenuItem(
-            title: panel.isVisible ? "隐藏桌面悬浮窗" : "显示桌面悬浮窗",
-            action: #selector(togglePanelVisibility),
-            keyEquivalent: "h"
-        )
-        togglePanelItem.target = self
-        menu.addItem(togglePanelItem)
-
         let quitItem = NSMenuItem(title: "退出 Seekinward", action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
@@ -375,6 +430,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         rebuildMenu()
     }
 
+    @objc private func selectHotKeyPreset(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let preset = HotKeyPreset(rawValue: raw) else { return }
+        store.hotKeyPreset = preset
+        rebuildMenu()
+    }
+
+    @objc private func toggleAutoShowOnAlert() {
+        store.autoShowOnAlertWhenHidden.toggle()
+        rebuildMenu()
+    }
+
     @objc private func toggleHideInFullScreen() {
         store.hideInFullScreen.toggle()
         rebuildMenu()
@@ -398,13 +464,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         store.triggerTestEvent(source: source, status: status)
     }
 
-    @objc private func togglePanelVisibility() {
-        if panel.isVisible {
+    private func setPanelHidden(_ hidden: Bool) {
+        store.isPanelHidden = hidden
+        if hidden {
+            store.isHovered = false
             panel.orderOut(nil)
         } else {
+            updatePanelSize()
             panel.orderFrontRegardless()
         }
         rebuildMenu()
+    }
+
+    @objc private func togglePanelVisibility() {
+        setPanelHidden(!store.isPanelHidden)
     }
 
     @objc private func quitApp() {

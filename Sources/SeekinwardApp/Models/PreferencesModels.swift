@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Foundation
 import SharedProtocol
 import SwiftUI
@@ -54,6 +55,46 @@ public enum SoundOption: String, CaseIterable, Identifiable, Sendable {
 
     public var label: String {
         self == .mute ? "静音" : rawValue
+    }
+}
+
+public enum HotKeyPreset: String, CaseIterable, Identifiable, Sendable {
+    case optionCommandP
+    case controlOptionS
+    case optionShiftS
+    case disabled
+
+    public var id: String { rawValue }
+
+    public var shortDisplay: String {
+        switch self {
+        case .optionCommandP: return "⌥⌘P"
+        case .controlOptionS: return "⌃⌥S"
+        case .optionShiftS: return "⌥⇧S"
+        case .disabled: return "无"
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .optionCommandP: return "⌥⌘P（推荐，同 Codex）"
+        case .controlOptionS: return "⌃⌥S"
+        case .optionShiftS: return "⌥⇧S"
+        case .disabled: return "关闭全局快捷键"
+        }
+    }
+
+    public var carbonSpec: (keyCode: UInt32, modifiers: UInt32)? {
+        switch self {
+        case .optionCommandP:
+            return (UInt32(kVK_ANSI_P), UInt32(optionKey | cmdKey))
+        case .controlOptionS:
+            return (UInt32(kVK_ANSI_S), UInt32(controlKey | optionKey))
+        case .optionShiftS:
+            return (UInt32(kVK_ANSI_S), UInt32(optionKey | shiftKey))
+        case .disabled:
+            return nil
+        }
     }
 }
 

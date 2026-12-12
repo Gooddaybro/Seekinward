@@ -56,6 +56,7 @@ final class AgentStateStore {
     var alignLeading: Bool = false
     var isHovered: Bool = false
     var isExpandedInCapsule: Bool = false
+    var isPanelHidden: Bool = false
 
     // Persisted user preferences
     var displayMode: DisplayMode {
@@ -85,12 +86,27 @@ final class AgentStateStore {
         }
     }
 
+    var hotKeyPreset: HotKeyPreset {
+        didSet {
+            UserDefaults.standard.set(hotKeyPreset.rawValue, forKey: Keys.hotKeyPreset)
+            onHotKeyPresetChanged?(hotKeyPreset)
+        }
+    }
+
+    var autoShowOnAlertWhenHidden: Bool {
+        didSet {
+            UserDefaults.standard.set(autoShowOnAlertWhenHidden, forKey: Keys.autoShowOnAlertWhenHidden)
+        }
+    }
+
     /// Optional per-source bundle ID overrides for click-to-activate.
     var targetBundleOverrides: [AgentSource: String] = [:]
 
     var onLayoutNeedsUpdate: (() -> Void)?
     var onMenuBarNeedsUpdate: (() -> Void)?
     var onFullScreenBehaviorChanged: ((Bool) -> Void)?
+    var onHotKeyPresetChanged: ((HotKeyPreset) -> Void)?
+    var onAutoShowRequested: (() -> Void)?
 
     private var cleanupTimer: Timer?
 
@@ -99,6 +115,8 @@ final class AgentStateStore {
         static let robotSize = "Seekinward.robotSize"
         static let soundOption = "Seekinward.soundOption"
         static let hideInFullScreen = "Seekinward.hideInFullScreen"
+        static let hotKeyPreset = "Seekinward.hotKeyPreset"
+        static let autoShowOnAlertWhenHidden = "Seekinward.autoShowOnAlertWhenHidden"
         static let targetPrefix = "Seekinward.targetBundle."
         static let savedOriginX = "Seekinward.originX"
         static let savedOriginY = "Seekinward.originY"
@@ -111,6 +129,8 @@ final class AgentStateStore {
         self.robotSize = RobotSizePreset(rawValue: defaults.string(forKey: Keys.robotSize) ?? "") ?? .medium
         self.soundOption = SoundOption(rawValue: defaults.string(forKey: Keys.soundOption) ?? "") ?? .glass
         self.hideInFullScreen = defaults.bool(forKey: Keys.hideInFullScreen)
+        self.hotKeyPreset = HotKeyPreset(rawValue: defaults.string(forKey: Keys.hotKeyPreset) ?? "") ?? .optionCommandP
+        self.autoShowOnAlertWhenHidden = defaults.bool(forKey: Keys.autoShowOnAlertWhenHidden)
 
         for source in AgentSource.allCases {
             if let override = defaults.string(forKey: Keys.targetPrefix + source.rawValue), !override.isEmpty {
@@ -275,6 +295,10 @@ final class AgentStateStore {
             }
             sessions[key] = session
             unreadNotifications = [notification]
+
+            if isPanelHidden && (autoShowOnAlertWhenHidden || bypassFrontmostSuppression) {
+                onAutoShowRequested?()
+            }
 
             SoundPlayer.play(soundOption)
         }
