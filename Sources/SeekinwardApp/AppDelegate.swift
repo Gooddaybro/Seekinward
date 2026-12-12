@@ -9,11 +9,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var panel: FloatingPanel!
     private var statusItem: NSStatusItem!
     private var socketServer: SocketServer?
+    private var workspaceObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupPanel()
         setupMenuBar()
         setupCallbacks()
+        observeFrontmostAppChanges()
         startSocketServer()
 
         panel.setHideInFullScreen(store.hideInFullScreen)
@@ -29,7 +31,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let workspaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
+            self.workspaceObserver = nil
+        }
         socketServer?.stop()
+    }
+
+    private func observeFrontmostAppChanges() {
+        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let bundleId = app?.bundleIdentifier
+            Task { @MainActor [weak self] in
+                self?.store.handleActivatedApplication(bundleIdentifier: bundleId)
+            }
+        }
     }
 
     // MARK: - Window & UI Setup
@@ -97,14 +117,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         if store.shouldShowBubbleStack {
-            let visibleCount = min(3, store.unreadNotifications.count)
-            let headerHeight: CGFloat = store.unreadNotifications.count > 1 ? 24 : 0
-            let footerHeight: CGFloat = store.unreadNotifications.count > 3 ? 20 : 0
-            let cardsHeight = CGFloat(visibleCount) * 86 + CGFloat(max(0, visibleCount - 1)) * 6
             let bubbleWidth: CGFloat = 296
+            let cardHeight: CGFloat = 92
             return NSSize(
                 width: max(companionWidth, bubbleWidth) + padding,
-                height: companionHeight + 10 + headerHeight + cardsHeight + footerHeight + padding
+                height: companionHeight + 10 + cardHeight + padding
             )
         }
 
@@ -172,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         if !store.unreadNotifications.isEmpty {
             let clearItem = NSMenuItem(
-                title: "清除所有未读气泡 (\(store.unreadNotifications.count))",
+                title: "清除当前提醒气泡",
                 action: #selector(clearAllUnread),
                 keyEquivalent: ""
             )

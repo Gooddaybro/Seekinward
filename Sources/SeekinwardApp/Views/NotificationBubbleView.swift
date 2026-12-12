@@ -8,43 +8,15 @@ struct NotificationBubbleStackView: View {
     let onDismissAll: () -> Void
 
     var body: some View {
-        let visibleItems = Array(notifications.prefix(3))
-        VStack(alignment: .leading, spacing: 6) {
-            if notifications.count > 1 {
-                HStack(spacing: 6) {
-                    Text("\(notifications.count) 条待处理提醒")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("全部已读") {
-                        onDismissAll()
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.white.opacity(0.08)))
-                }
-                .padding(.horizontal, 4)
-            }
-
-            ForEach(visibleItems) { item in
-                NotificationCardView(
-                    notification: item,
-                    onOpen: { onOpen(item) },
-                    onDismiss: { onDismiss(item) }
-                )
-            }
-
-            if notifications.count > 3 {
-                Text("还有 \(notifications.count - 3) 条，点击顶部菜单栏查看")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-            }
+        if let latest = notifications.first {
+            NotificationCardView(
+                notification: latest,
+                onOpen: { onOpen(latest) },
+                onDismiss: { onDismiss(latest) }
+            )
+            .id(latest.id)
+            .frame(width: 288)
         }
-        .frame(width: 288)
     }
 }
 

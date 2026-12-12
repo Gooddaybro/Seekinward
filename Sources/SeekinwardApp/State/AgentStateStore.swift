@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import SharedProtocol
@@ -199,7 +200,7 @@ final class AgentStateStore {
 
     // MARK: - Event Handling
 
-    func handleIncomingEvent(_ event: AgentEvent) {
+    func handleIncomingEvent(_ event: AgentEvent, bypassFrontmostSuppression: Bool = false) {
         let key = "\(event.source.rawValue):\(event.sessionId)"
         let now = event.timestamp
 
@@ -207,7 +208,7 @@ final class AgentStateStore {
         let isFreshTurn = (existing == nil) || (existing?.status == .idle) || (existing?.status == .done) || (existing?.status == .error)
         let startedAt = isFreshTurn ? now : (existing?.startedAt ?? now)
 
-        let session = AgentSession(
+        var session = AgentSession(
             id: key,
             source: event.source,
             sessionId: event.sessionId,
@@ -220,14 +221,15 @@ final class AgentStateStore {
             startedAt: startedAt,
             updatedAt: now
         )
-        sessions[key] = session
 
         switch event.status {
         case .thinking, .working:
+            sessions[key] = session
             // If this exact session starts a new turn, clear any old unread bubble for the same session.
             unreadNotifications.removeAll { $0.sessionKey == key }
 
         case .idle:
+            sessions[key] = session
             // User canceled or explicitly reset — clear active/unread for this session.
             unreadNotifications.removeAll { $0.sessionKey == key }
 
@@ -247,20 +249,67 @@ final class AgentStateStore {
                 createdAt: now
             )
 
-            // Replace any prior unread notification from the same session so bubbles stay deduplicated.
-            unreadNotifications.removeAll { $0.sessionKey == key }
-            unreadNotifications.insert(notification, at: 0)
-
             recentHistory.insert(notification, at: 0)
             if recentHistory.count > 20 {
                 recentHistory.removeLast(recentHistory.count - 20)
             }
+
+            // Skip popup & sound when the user is already focused inside the target app (e.g. Antigravity).
+            if !bypassFrontmostSuppression && isTargetAppFrontmost(bundleId: resolvedBundle) {
+                session.status = .idle
+                sessions[key] = session
+                clearUnreadMatching(bundleId: resolvedBundle)
+                onLayoutNeedsUpdate?()
+                onMenuBarNeedsUpdate?()
+                return
+            }
+
+            // Keep only one active alert bubble: any incoming alert overwrites the previous one.
+            for replaced in unreadNotifications where replaced.sessionKey != key {
+                if var prevSession = sessions[replaced.sessionKey],
+                   prevSession.status == .done || prevSession.status == .error || prevSession.status == .waiting
+                {
+                    prevSession.status = .idle
+                    sessions[replaced.sessionKey] = prevSession
+                }
+            }
+            sessions[key] = session
+            unreadNotifications = [notification]
 
             SoundPlayer.play(soundOption)
         }
 
         onLayoutNeedsUpdate?()
         onMenuBarNeedsUpdate?()
+    }
+
+    func handleActivatedApplication(bundleIdentifier: String?) {
+        guard let bundleIdentifier, !bundleIdentifier.isEmpty else { return }
+        if clearUnreadMatching(bundleId: bundleIdentifier) {
+            onLayoutNeedsUpdate?()
+            onMenuBarNeedsUpdate?()
+        }
+    }
+
+    private func isTargetAppFrontmost(bundleId: String) -> Bool {
+        guard !bundleId.isEmpty else { return false }
+        return NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleId
+    }
+
+    @discardableResult
+    private func clearUnreadMatching(bundleId: String) -> Bool {
+        let matching = unreadNotifications.filter { $0.targetBundleId == bundleId }
+        guard !matching.isEmpty else { return false }
+        unreadNotifications.removeAll { $0.targetBundleId == bundleId }
+        for item in matching {
+            if var session = sessions[item.sessionKey],
+               session.status == .done || session.status == .error || session.status == .waiting
+            {
+                session.status = .idle
+                sessions[item.sessionKey] = session
+            }
+        }
+        return true
     }
 
     func acknowledgeAndActivate(_ notification: AgentNotification) {
@@ -380,7 +429,7 @@ final class AgentStateStore {
             workspaceName: "Seekinward",
             targetBundleId: targetBundleId(for: source, fallback: nil)
         )
-        handleIncomingEvent(event)
+        handleIncomingEvent(event, bypassFrontmostSuppression: true)
     }
 
     private func expireStaleActiveSessions() {

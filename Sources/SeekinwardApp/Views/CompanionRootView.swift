@@ -32,7 +32,7 @@ struct CompanionRootView: View {
             }
 
             if !store.unreadNotifications.isEmpty {
-                Button("全部标为已读") {
+                Button("关闭当前提醒") {
                     store.dismissAllUnread()
                 }
             }
