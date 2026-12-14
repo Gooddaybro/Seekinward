@@ -1,0 +1,36 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{36D465CE-8008-441F-8190-240A6AE1C0D5}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Seekinward.SharedProtocol", "src\Seekinward.SharedProtocol\Seekinward.SharedProtocol.csproj", "{6BD11CC1-B09F-4CA8-B688-F07398F3D0DC}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{EE7CA70B-1BC2-404C-AC22-D13DC0CAB420}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Seekinward.Tests", "tests\Seekinward.Tests\Seekinward.Tests.csproj", "{482C3A3D-90C8-4FFF-8831-4DBF76063286}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{6BD11CC1-B09F-4CA8-B688-F07398F3D0DC}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6BD11CC1-B09F-4CA8-B688-F07398F3D0DC}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6BD11CC1-B09F-4CA8-B688-F07398F3D0DC}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6BD11CC1-B09F-4CA8-B688-F07398F3D0DC}.Release|Any CPU.Build.0 = Release|Any CPU
+		{482C3A3D-90C8-4FFF-8831-4DBF76063286}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{482C3A3D-90C8-4FFF-8831-4DBF76063286}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{482C3A3D-90C8-4FFF-8831-4DBF76063286}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{482C3A3D-90C8-4FFF-8831-4DBF76063286}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{6BD11CC1-B09F-4CA8-B688-F07398F3D0DC} = {36D465CE-8008-441F-8190-240A6AE1C0D5}
+		{482C3A3D-90C8-4FFF-8831-4DBF76063286} = {EE7CA70B-1BC2-404C-AC22-D13DC0CAB420}
+	EndGlobalSection
+EndGlobal

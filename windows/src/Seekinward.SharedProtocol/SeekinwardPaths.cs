@@ -1,0 +1,50 @@
+using System.Text;
+
+namespace Seekinward.SharedProtocol;
+
+public static class SeekinwardPaths
+{
+    public const string PipeEnvVar = "SEEKINWARD_PIPE";
+
+    public static string AppDataDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Seekinward");
+
+    public static string LocalInstallDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Seekinward");
+
+    public static string PreferencesFilePath =>
+        Path.Combine(AppDataDirectory, "preferences.json");
+
+    public static string DefaultPipeName =>
+        ResolvePipeName(Environment.GetEnvironmentVariable(PipeEnvVar));
+
+    public static string ResolvePipeName(string? overrideName)
+    {
+        if (!string.IsNullOrWhiteSpace(overrideName))
+        {
+            var trimmed = overrideName.Trim();
+            const string prefix = @"\\.\pipe\";
+            return trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                ? trimmed[prefix.Length..]
+                : trimmed;
+        }
+
+        return BuildPipeNameForUser(Environment.UserName);
+    }
+
+    public static string BuildPipeNameForUser(string? userName)
+    {
+        var raw = string.IsNullOrWhiteSpace(userName) ? "default" : userName.Trim().ToLowerInvariant();
+        var sb = new StringBuilder("seekinward-");
+        foreach (var ch in raw)
+        {
+            sb.Append(char.IsLetterOrDigit(ch) || ch == '-' ? ch : '_');
+        }
+        return sb.ToString();
+    }
+
+    public static void EnsureAppDataDirectory()
+    {
+        Directory.CreateDirectory(AppDataDirectory);
+    }
+}

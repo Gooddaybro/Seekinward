@@ -5,3 +5,9 @@
 xcuserdata/
 DerivedData/
 *.xcodeproj
+
+# .NET / Windows build outputs
+windows/**/bin/
+windows/**/obj/
+.vs/
+*.user
