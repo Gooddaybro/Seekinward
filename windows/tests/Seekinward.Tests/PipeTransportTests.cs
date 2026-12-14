@@ -1,0 +1,154 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text;
+using Seekinward.SharedProtocol;
+using Xunit;
+
+namespace Seekinward.Tests;
+
+public sealed class PipeTransportTests
+{
+    private static string UniquePipeName(string tag) => $"seekinward-test-{tag}-{Guid.NewGuid():N}";
+
+    private static AgentEvent CreateSampleEvent(string sessionId, string summary = "已完成代码检查") => new()
+    {
+        SchemaVersion = 1,
+        Source = AgentSource.Claude,
+        SessionId = sessionId,
+        Event = AgentEventKind.Stop,
+        Status = AgentVisualState.Done,
+        Title = "Claude Code 完成",
+        Summary = summary,
+        WorkspaceName = "Seekinward-工作区",
+        TargetBundleId = "claude"
+    };
+
+    [Fact]
+    public void PipeClient_FailsFastWhenServerDoesNotExist()
+    {
+        var pipeName = UniquePipeName("missing");
+        var ev = CreateSampleEvent("missing-1");
+        var sw = Stopwatch.StartNew();
+
+        var sent = PipeClient.TrySend(ev, pipeName, timeoutMs: 100);
+
+        sw.Stop();
+        Assert.False(sent);
+        Assert.True(sw.ElapsedMilliseconds < 500, $"Expected fast failure (< 500ms), took {sw.ElapsedMilliseconds}ms");
+    }
+
+    [Fact]
+    public async Task PipeServerAndClient_RoundTripUtf8Event()
+    {
+        var pipeName = UniquePipeName("roundtrip");
+        var tcs = new TaskCompletionSource<AgentEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = new PipeServer(pipeName, ev => tcs.TrySetResult(ev));
+        server.Start();
+
+        var expected = CreateSampleEvent("utf8-session-1", "已完成测试：中文摘要 🚀");
+        var sent = PipeClient.TrySend(expected, pipeName);
+        Assert.True(sent);
+
+        var received = await tcs.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(expected.SessionId, received.SessionId);
+        Assert.Equal(expected.Summary, received.Summary);
+        Assert.Equal(expected.Source, received.Source);
+        Assert.Equal(expected.Status, received.Status);
+        Assert.Equal(expected.WorkspaceName, received.WorkspaceName);
+        Assert.Equal(expected.TargetBundleId, received.TargetBundleId);
+    }
+
+    [Fact]
+    public async Task PipeServer_HandlesConcurrentBurst()
+    {
+        var pipeName = UniquePipeName("burst");
+        var received = new ConcurrentBag<AgentEvent>();
+        var allReceived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var server = new PipeServer(pipeName, ev =>
+        {
+            received.Add(ev);
+            if (received.Count >= 5)
+            {
+                allReceived.TrySetResult(true);
+            }
+        });
+        server.Start();
+
+        var sendTasks = Enumerable.Range(0, 5)
+            .Select(i => Task.Run(() => PipeClient.TrySend(CreateSampleEvent($"burst-{i}"), pipeName, timeoutMs: 500)))
+            .ToArray();
+
+        var results = await Task.WhenAll(sendTasks);
+        Assert.All(results, Assert.True);
+
+        await allReceived.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var sessions = received.Select(e => e.SessionId).Distinct().OrderBy(s => s).ToArray();
+        Assert.Equal(["burst-0", "burst-1", "burst-2", "burst-3", "burst-4"], sessions);
+    }
+
+    [Fact]
+    public async Task PipeServer_SkipsMalformedLinesAndDeliversValidNeighbors()
+    {
+        var pipeName = UniquePipeName("malformed");
+        var received = new ConcurrentQueue<AgentEvent>();
+        var twoReceived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var server = new PipeServer(pipeName, ev =>
+        {
+            received.Enqueue(ev);
+            if (received.Count >= 2)
+            {
+                twoReceived.TrySetResult(true);
+            }
+        });
+        server.Start();
+
+        var ev1 = CreateSampleEvent("valid-1", "第一条合法消息");
+        var ev2 = CreateSampleEvent("valid-2", "第二条合法消息");
+        var ndjson = $"not-json\n{AgentEventJson.Serialize(ev1)}\n\n{{bad}}\n{AgentEventJson.Serialize(ev2)}\n";
+        var payload = Encoding.UTF8.GetBytes(ndjson);
+
+        var sent = PipeClient.TrySendRaw(payload, pipeName);
+        Assert.True(sent);
+
+        await twoReceived.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var list = received.ToArray();
+        Assert.Equal(2, list.Length);
+        Assert.Equal("valid-1", list[0].SessionId);
+        Assert.Equal("valid-2", list[1].SessionId);
+    }
+
+    [Fact]
+    public async Task PipeServer_EnforcesMaxPayloadSizeWithoutCrashing()
+    {
+        var pipeName = UniquePipeName("maxpayload");
+        var firstReceived = new TaskCompletionSource<AgentEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondReceived = new TaskCompletionSource<AgentEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var server = new PipeServer(pipeName, ev =>
+        {
+            if (ev.SessionId == "session-before")
+            {
+                firstReceived.TrySetResult(ev);
+            }
+            else if (ev.SessionId == "session-after")
+            {
+                secondReceived.TrySetResult(ev);
+            }
+        });
+        server.Start();
+
+        Assert.True(PipeClient.TrySend(CreateSampleEvent("session-before"), pipeName));
+        var before = await firstReceived.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal("session-before", before.SessionId);
+
+        var oversized = new byte[300 * 1024];
+        Array.Fill(oversized, (byte)'x');
+        _ = PipeClient.TrySendRaw(oversized, pipeName, timeoutMs: 200);
+
+        Assert.True(PipeClient.TrySend(CreateSampleEvent("session-after"), pipeName, timeoutMs: 500));
+        var after = await secondReceived.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal("session-after", after.SessionId);
+    }
+}
