@@ -533,6 +533,263 @@ public sealed class AgentStateStoreTests : IDisposable
         Assert.Equal(AgentVisualState.Idle, store.EffectiveVisualState);
     }
 
+    [Fact]
+    public void PreferencesRepository_SanitizesOutOfRangeEnumsAndNonFiniteCoordinatesOnLoadAndSave()
+    {
+        var path = Path.Combine(_tempDir, "sanitize-prefs.json");
+        var repo = new PreferencesRepository(path);
+
+        File.WriteAllText(
+            path,
+            """{"displayMode": 999, "robotSize": -1, "soundOption": 42, "hotKeyPreset": 100}""");
+
+        var loaded = repo.Load();
+        Assert.Equal(DisplayMode.Pet, loaded.DisplayMode);
+        Assert.Equal(RobotSizePreset.Medium, loaded.RobotSize);
+        Assert.Equal(SoundOption.Glass, loaded.SoundOption);
+        Assert.Equal(HotKeyPreset.AltShiftP, loaded.HotKeyPreset);
+
+        var dirty = new PreferencesData
+        {
+            DisplayMode = (DisplayMode)999,
+            RobotSize = (RobotSizePreset)(-1),
+            SoundOption = (SoundOption)42,
+            HotKeyPreset = (HotKeyPreset)100,
+            HasSavedOrigin = true,
+            SavedOriginX = double.NaN,
+            SavedOriginY = double.PositiveInfinity
+        };
+
+        repo.Save(dirty);
+        Assert.True(File.Exists(path));
+
+        var reloaded = repo.Load();
+        Assert.Equal(DisplayMode.Pet, reloaded.DisplayMode);
+        Assert.Equal(RobotSizePreset.Medium, reloaded.RobotSize);
+        Assert.Equal(SoundOption.Glass, reloaded.SoundOption);
+        Assert.Equal(HotKeyPreset.AltShiftP, reloaded.HotKeyPreset);
+        Assert.False(reloaded.HasSavedOrigin);
+        Assert.Equal(0, reloaded.SavedOriginX);
+        Assert.Equal(0, reloaded.SavedOriginY);
+    }
+
+    [Fact]
+    public void TerminalEvent_InheritsTargetAppId_AndFrontmostDoneClearsSameSessionUnreadEvenAfterOverrideChange()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 14, 10, 0, 0, TimeSpan.Zero));
+        var prefs = new InMemoryPreferencesStore();
+        var foreground = new FakeForegroundAppProvider { CurrentAppId = "explorer" };
+        var activator = new FakeWindowActivator();
+        var sound = new FakeSoundPlayer();
+
+        var store = new AgentStateStore(prefs, foreground, activator, sound, clock);
+
+        // Prior event provides TargetBundleId "code"
+        store.HandleIncomingEvent(new AgentEvent
+        {
+            Source = AgentSource.Antigravity,
+            SessionId = "s-inherit",
+            Event = AgentEventKind.Thinking,
+            Status = AgentVisualState.Thinking,
+            Title = "Thinking",
+            Summary = "Analyzing",
+            TargetBundleId = "code",
+            Timestamp = clock.UtcNow
+        });
+
+        // Waiting without TargetBundleId inherits "code"
+        clock.Advance(TimeSpan.FromSeconds(4));
+        store.HandleIncomingEvent(new AgentEvent
+        {
+            Source = AgentSource.Antigravity,
+            SessionId = "s-inherit",
+            Event = AgentEventKind.Waiting,
+            Status = AgentVisualState.Waiting,
+            Title = "Waiting",
+            Summary = "Confirm",
+            TargetBundleId = null,
+            Timestamp = clock.UtcNow
+        });
+
+        var waitingNotif = Assert.Single(store.UnreadNotifications);
+        Assert.Equal("code", waitingNotif.TargetAppId);
+
+        // User switches target override for Antigravity and focuses that app
+        store.SetTargetApp(AgentSource.Antigravity, "windowsterminal");
+        foreground.CurrentAppId = "windowsterminal";
+
+        // Frontmost-suppressed Done for the same session clears the stale unread Waiting bubble (which had TargetAppId "code")
+        clock.Advance(TimeSpan.FromSeconds(5));
+        store.HandleIncomingEvent(new AgentEvent
+        {
+            Source = AgentSource.Antigravity,
+            SessionId = "s-inherit",
+            Event = AgentEventKind.Stop,
+            Status = AgentVisualState.Done,
+            Title = "Done",
+            Summary = "Complete",
+            Timestamp = clock.UtcNow
+        });
+
+        Assert.Empty(store.UnreadNotifications);
+        Assert.Equal(AgentVisualState.Idle, store.Sessions["antigravity:s-inherit"].Status);
+    }
+
+    [Fact]
+    public void DismissOrAcknowledge_OlderHistoryItem_DoesNotResetNewerUnreadNotificationForSameSession()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 14, 10, 0, 0, TimeSpan.Zero));
+        var prefs = new InMemoryPreferencesStore();
+        var foreground = new FakeForegroundAppProvider { CurrentAppId = "explorer" };
+        var activator = new FakeWindowActivator();
+        var sound = new FakeSoundPlayer();
+
+        var store = new AgentStateStore(prefs, foreground, activator, sound, clock);
+
+        store.HandleIncomingEvent(new AgentEvent
+        {
+            Source = AgentSource.Claude,
+            SessionId = "same-sess",
+            Event = AgentEventKind.Stop,
+            Status = AgentVisualState.Done,
+            Title = "First Done",
+            Summary = "First",
+            WorkspaceName = "RepoA",
+            Timestamp = clock.UtcNow
+        });
+        var olderHistoryItem = Assert.Single(store.UnreadNotifications);
+
+        clock.Advance(TimeSpan.FromSeconds(10));
+        store.HandleIncomingEvent(new AgentEvent
+        {
+            Source = AgentSource.Claude,
+            SessionId = "same-sess",
+            Event = AgentEventKind.Error,
+            Status = AgentVisualState.Error,
+            Title = "Newer Error",
+            Summary = "Second",
+            WorkspaceName = "RepoA",
+            Timestamp = clock.UtcNow
+        });
+        var newerUnread = Assert.Single(store.UnreadNotifications);
+        Assert.NotEqual(olderHistoryItem.Id, newerUnread.Id);
+
+        // Dismissing the older history item is a no-op on newer unread & session
+        store.Dismiss(olderHistoryItem);
+        Assert.Single(store.UnreadNotifications);
+        Assert.Equal(newerUnread.Id, store.UnreadNotifications[0].Id);
+        Assert.Equal(AgentVisualState.Error, store.Sessions["claude:same-sess"].Status);
+
+        // AcknowledgeAndActivate on older history item activates window but does NOT clear newer unread or reset session
+        store.AcknowledgeAndActivate(olderHistoryItem);
+        Assert.Single(activator.Calls);
+        Assert.Single(store.UnreadNotifications);
+        Assert.Equal(newerUnread.Id, store.UnreadNotifications[0].Id);
+        Assert.Equal(AgentVisualState.Error, store.Sessions["claude:same-sess"].Status);
+    }
+
+    [Fact]
+    public void DurationAndStaleExpirationEdgeCases_AndOverflowAndAudioSafety()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 14, 10, 0, 0, TimeSpan.Zero));
+        var prefs = new InMemoryPreferencesStore();
+        var foreground = new FakeForegroundAppProvider { CurrentAppId = "explorer" };
+        var activator = new FakeWindowActivator();
+        var sound = new ThrowingSoundPlayer();
+
+        var store = new AgentStateStore(prefs, foreground, activator, sound, clock);
+        store.IsPanelHidden = true;
+        store.AutoShowOnAlertWhenHidden = true;
+
+        var eventsOrder = new List<string>();
+        store.OnStateChanged += () => eventsOrder.Add($"state:{store.UnreadNotifications.Count}");
+        store.OnAutoShowRequested += () => eventsOrder.Add($"autoshow:{store.UnreadNotifications.Count}");
+
+        // Idle -> Done has null duration; audio exception does not break notification/auto-show
+        store.HandleIncomingEvent(new AgentEvent
+        {
+            Source = AgentSource.Codex,
+            SessionId = "s-idle",
+            Event = AgentEventKind.Stop,
+            Status = AgentVisualState.Idle,
+            Title = "Idle",
+            Summary = "Reset",
+            Timestamp = clock.UtcNow
+        });
+
+        clock.Advance(TimeSpan.FromSeconds(15));
+        store.HandleIncomingEvent(new AgentEvent
+        {
+            Source = AgentSource.Codex,
+            SessionId = "s-idle",
+            Event = AgentEventKind.Stop,
+            Status = AgentVisualState.Done,
+            Title = "Done",
+            Summary = "From idle",
+            Timestamp = clock.UtcNow
+        });
+
+        var idleToDone = Assert.Single(store.UnreadNotifications);
+        Assert.Null(idleToDone.DurationSeconds);
+        // NotifyViewsChanged happened before OnAutoShowRequested
+        var stateIdx = eventsOrder.FindLastIndex(e => e == "state:1");
+        var showIdx = eventsOrder.FindLastIndex(e => e == "autoshow:1");
+        Assert.True(stateIdx >= 0 && showIdx > stateIdx);
+
+        // Thinking -> Waiting -> Done preserves original StartedAt
+        store.HandleIncomingEvent(new AgentEvent
+        {
+            Source = AgentSource.Claude,
+            SessionId = "s-wait",
+            Event = AgentEventKind.Thinking,
+            Status = AgentVisualState.Thinking,
+            Title = "Think",
+            Summary = "Start",
+            Timestamp = clock.UtcNow
+        });
+
+        clock.Advance(TimeSpan.FromSeconds(20));
+        store.HandleIncomingEvent(new AgentEvent
+        {
+            Source = AgentSource.Claude,
+            SessionId = "s-wait",
+            Event = AgentEventKind.Waiting,
+            Status = AgentVisualState.Waiting,
+            Title = "Wait",
+            Summary = "Approval",
+            Timestamp = clock.UtcNow
+        });
+        Assert.Equal(20.0, store.UnreadNotifications[0].DurationSeconds);
+
+        // Advance > 10 minutes: ExpireStaleActiveSessions must NOT expire Waiting
+        clock.Advance(TimeSpan.FromMinutes(15));
+        store.ExpireStaleActiveSessions();
+        Assert.Equal(AgentVisualState.Waiting, store.Sessions["claude:s-wait"].Status);
+
+        // Waiting -> Done preserves original Thinking StartedAt (20s + 15m = 920s)
+        store.HandleIncomingEvent(new AgentEvent
+        {
+            Source = AgentSource.Claude,
+            SessionId = "s-wait",
+            Event = AgentEventKind.Stop,
+            Status = AgentVisualState.Done,
+            Title = "Done",
+            Summary = "Resumed",
+            Timestamp = clock.UtcNow
+        });
+        Assert.Equal(920.0, store.UnreadNotifications[0].DurationSeconds);
+        Assert.Equal("15m 20s", store.UnreadNotifications[0].FormattedDuration);
+
+        // Overflow guard on FormattedDuration
+        var huge = idleToDone with { DurationSeconds = double.MaxValue };
+        Assert.Null(huge.FormattedDuration);
+    }
+
+    private sealed class ThrowingSoundPlayer : ISoundPlayer
+    {
+        public void Play(SoundOption option) => throw new InvalidOperationException("Audio device unavailable");
+    }
+
     private sealed class FakeClock(DateTimeOffset start) : IClock
     {
         public DateTimeOffset UtcNow { get; private set; } = start;

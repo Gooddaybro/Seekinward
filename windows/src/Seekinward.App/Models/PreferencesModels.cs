@@ -85,6 +85,38 @@ public sealed class PreferencesData
     public double SavedOriginX { get; set; }
     public double SavedOriginY { get; set; }
 
+    internal void Sanitize()
+    {
+        if (!Enum.IsDefined(DisplayMode))
+        {
+            DisplayMode = DisplayMode.Pet;
+        }
+
+        if (!Enum.IsDefined(RobotSize))
+        {
+            RobotSize = RobotSizePreset.Medium;
+        }
+
+        if (!Enum.IsDefined(SoundOption))
+        {
+            SoundOption = SoundOption.Glass;
+        }
+
+        if (!Enum.IsDefined(HotKeyPreset))
+        {
+            HotKeyPreset = HotKeyPreset.AltShiftP;
+        }
+
+        TargetAppOverrides = NormalizeTargetAppOverrides(TargetAppOverrides);
+
+        if (!double.IsFinite(SavedOriginX) || !double.IsFinite(SavedOriginY))
+        {
+            HasSavedOrigin = false;
+            SavedOriginX = 0;
+            SavedOriginY = 0;
+        }
+    }
+
     internal static Dictionary<string, string> NormalizeTargetAppOverrides(IEnumerable<KeyValuePair<string, string>>? raw)
     {
         var normalized = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

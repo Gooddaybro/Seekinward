@@ -58,14 +58,7 @@ public sealed class PreferencesRepository : IPreferencesStore
                 return new PreferencesData();
             }
 
-            loaded.TargetAppOverrides = PreferencesData.NormalizeTargetAppOverrides(loaded.TargetAppOverrides);
-
-            if (!double.IsFinite(loaded.SavedOriginX) || !double.IsFinite(loaded.SavedOriginY))
-            {
-                loaded.HasSavedOrigin = false;
-                loaded.SavedOriginX = 0;
-                loaded.SavedOriginY = 0;
-            }
+            loaded.Sanitize();
 
             return loaded;
         }
@@ -81,6 +74,8 @@ public sealed class PreferencesRepository : IPreferencesStore
         {
             return;
         }
+
+        data.Sanitize();
 
         var tempPath = _filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try

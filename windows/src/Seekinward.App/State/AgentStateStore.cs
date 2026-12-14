@@ -41,12 +41,21 @@ public sealed record AgentNotification
     {
         get
         {
-            if (DurationSeconds is not { } duration || !double.IsFinite(duration) || duration < 1.0)
+            if (DurationSeconds is not { } duration
+                || !double.IsFinite(duration)
+                || duration < 1.0
+                || duration >= long.MaxValue)
             {
                 return null;
             }
 
-            var total = (int)Math.Round(duration, MidpointRounding.AwayFromZero);
+            var rounded = Math.Round(duration, MidpointRounding.AwayFromZero);
+            if (rounded >= long.MaxValue)
+            {
+                return null;
+            }
+
+            var total = (long)rounded;
             if (total < 60)
             {
                 return $"{total}s";
@@ -104,7 +113,7 @@ public sealed class AgentStateStore
         _clock = clock ?? new SystemClock();
 
         _preferences = _preferencesStore.Load() ?? new PreferencesData();
-        _preferences.TargetAppOverrides = PreferencesData.NormalizeTargetAppOverrides(_preferences.TargetAppOverrides);
+        _preferences.Sanitize();
     }
 
     public IReadOnlyDictionary<string, AgentSession> Sessions => _sessions;
@@ -405,7 +414,8 @@ public sealed class AgentStateStore
             return;
         }
 
-        var key = $"{ev.Source.ToProtocolValue()}:{ev.SessionId}";
+        var sessionId = ev.SessionId ?? string.Empty;
+        var key = $"{ev.Source.ToProtocolValue()}:{sessionId}";
         var now = ev.Timestamp;
 
         _sessions.TryGetValue(key, out var existing);
@@ -417,13 +427,13 @@ public sealed class AgentStateStore
         {
             Id = key,
             Source = ev.Source,
-            SessionId = ev.SessionId,
+            SessionId = sessionId,
             Status = ev.Status,
-            LastTitle = ev.Title,
-            LastSummary = ev.Summary,
-            LastToolName = ev.ToolName ?? existing?.LastToolName,
+            LastTitle = ev.Title ?? string.Empty,
+            LastSummary = ev.Summary ?? string.Empty,
+            LastToolName = isFreshTurn ? ev.ToolName : (ev.ToolName ?? existing?.LastToolName),
             WorkspaceName = ev.WorkspaceName ?? existing?.WorkspaceName,
-            TargetAppId = ev.TargetBundleId ?? existing?.TargetAppId,
+            TargetAppId = !string.IsNullOrWhiteSpace(ev.TargetBundleId) ? ev.TargetBundleId.Trim() : existing?.TargetAppId,
             StartedAt = startedAt,
             UpdatedAt = now
         };
@@ -450,16 +460,16 @@ public sealed class AgentStateStore
                     ? Math.Max(0.0, (now - existing.StartedAt).TotalSeconds)
                     : null;
 
-                var resolvedAppId = ResolveTargetAppId(ev.Source, ev.TargetBundleId);
+                var resolvedAppId = ResolveTargetAppId(ev.Source, session.TargetAppId);
                 var notification = new AgentNotification
                 {
                     Id = Guid.NewGuid(),
                     SessionKey = key,
                     Source = ev.Source,
                     Status = ev.Status,
-                    Title = ev.Title,
-                    Summary = ev.Summary,
-                    WorkspaceName = ev.WorkspaceName ?? existing?.WorkspaceName,
+                    Title = session.LastTitle,
+                    Summary = session.LastSummary,
+                    WorkspaceName = session.WorkspaceName,
                     TargetAppId = resolvedAppId,
                     DurationSeconds = duration,
                     CreatedAt = now
@@ -474,6 +484,7 @@ public sealed class AgentStateStore
                 if (!bypassFrontmostSuppression && IsTargetAppFrontmost(resolvedAppId))
                 {
                     _sessions[key] = session with { Status = AgentVisualState.Idle };
+                    _unreadNotifications.RemoveAll(n => string.Equals(n.SessionKey, key, StringComparison.Ordinal));
                     ClearUnreadMatching(resolvedAppId);
                     NotifyViewsChanged();
                     return;
@@ -492,13 +503,22 @@ public sealed class AgentStateStore
                 _unreadNotifications.Clear();
                 _unreadNotifications.Add(notification);
 
+                NotifyViewsChanged();
+
                 if (IsPanelHidden && (AutoShowOnAlertWhenHidden || bypassFrontmostSuppression))
                 {
                     OnAutoShowRequested?.Invoke();
                 }
 
-                _soundPlayer.Play(SoundOption);
-                break;
+                try
+                {
+                    _soundPlayer.Play(SoundOption);
+                }
+                catch
+                {
+                    // Never allow audio playback failures to interrupt state updates or UI notifications.
+                }
+                return;
             }
         }
 
@@ -531,8 +551,17 @@ public sealed class AgentStateStore
     {
         ArgumentNullException.ThrowIfNull(notification);
 
-        _unreadNotifications.RemoveAll(n => n.Id == notification.Id);
-        ResetTerminalSessionToIdle(notification.SessionKey);
+        var removed = _unreadNotifications.RemoveAll(n => n.Id == notification.Id);
+        if (removed == 0)
+        {
+            return;
+        }
+
+        if (!_unreadNotifications.Any(n => string.Equals(n.SessionKey, notification.SessionKey, StringComparison.Ordinal)))
+        {
+            ResetTerminalSessionToIdle(notification.SessionKey);
+        }
+
         NotifyViewsChanged();
     }
 
@@ -542,10 +571,7 @@ public sealed class AgentStateStore
         _unreadNotifications.Clear();
         foreach (var key in keys)
         {
-            if (_sessions.TryGetValue(key, out var session))
-            {
-                _sessions[key] = session with { Status = AgentVisualState.Idle };
-            }
+            ResetTerminalSessionToIdle(key);
         }
 
         NotifyViewsChanged();
@@ -722,7 +748,7 @@ public sealed class AgentStateStore
     private bool ClearUnreadMatching(string appId)
     {
         var matching = _unreadNotifications
-            .Where(n => string.Equals(n.TargetAppId, appId, StringComparison.OrdinalIgnoreCase))
+            .Where(n => string.Equals(ResolveTargetAppId(n.Source, n.TargetAppId), appId, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
         if (matching.Count == 0)
@@ -730,10 +756,14 @@ public sealed class AgentStateStore
             return false;
         }
 
-        _unreadNotifications.RemoveAll(n => string.Equals(n.TargetAppId, appId, StringComparison.OrdinalIgnoreCase));
+        _unreadNotifications.RemoveAll(n =>
+            string.Equals(ResolveTargetAppId(n.Source, n.TargetAppId), appId, StringComparison.OrdinalIgnoreCase));
         foreach (var item in matching)
         {
-            ResetTerminalSessionToIdle(item.SessionKey);
+            if (!_unreadNotifications.Any(n => string.Equals(n.SessionKey, item.SessionKey, StringComparison.Ordinal)))
+            {
+                ResetTerminalSessionToIdle(item.SessionKey);
+            }
         }
 
         return true;
