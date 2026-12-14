@@ -5,7 +5,7 @@ namespace Seekinward.Hook;
 
 public sealed record HookCliOptions
 {
-    public AgentSource Source { get; init; } = AgentSource.Custom;
+    public AgentSource Source { get; init; } = AgentSource.Antigravity;
     public string? EventHint { get; init; }
     public string PipeName { get; init; } = SeekinwardPaths.DefaultPipeName;
     public string? TargetOverride { get; init; }
@@ -27,7 +27,7 @@ public static class HookCliRunner
             return new HookCliOptions();
         }
 
-        var source = AgentSource.Custom;
+        var source = AgentSource.Antigravity;
         string? eventHint = null;
         var pipeName = SeekinwardPaths.DefaultPipeName;
         string? targetOverride = null;
@@ -47,8 +47,14 @@ public static class HookCliRunner
             switch (arg)
             {
                 case "--source" when i + 1 < args.Count:
-                    AgentSourceExtensions.TryParseSource(args[++i], out source);
+                {
+                    var rawSource = args[++i];
+                    if (AgentSourceExtensions.TryParseSource(rawSource, out var parsedSource))
+                    {
+                        source = parsedSource;
+                    }
                     break;
+                }
                 case "--event" when i + 1 < args.Count:
                     eventHint = args[++i];
                     break;

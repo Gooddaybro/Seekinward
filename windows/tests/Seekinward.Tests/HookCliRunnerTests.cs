@@ -177,4 +177,43 @@ public sealed class HookCliRunnerTests
         Assert.Equal(0, exitCode);
         Assert.Equal(string.Empty, stdout.ToString());
     }
+
+    [Fact]
+    public void ParseArgs_DefaultsToAntigravityAndIgnoresUnrecognizedSource()
+    {
+        var omitted = HookCliRunner.ParseArgs([]);
+        Assert.Equal(AgentSource.Antigravity, omitted.Source);
+
+        var unknownOnly = HookCliRunner.ParseArgs(["--source", "unknown"]);
+        Assert.Equal(AgentSource.Antigravity, unknownOnly.Source);
+
+        var unknownAfterValid = HookCliRunner.ParseArgs(["--source", "claude", "--source", "unknown"]);
+        Assert.Equal(AgentSource.Claude, unknownAfterValid.Source);
+    }
+
+    [Fact]
+    public void Execute_TestWorking_SetsRunCommandToolAndDefaultSummary()
+    {
+        AgentEvent? capturedEvent = null;
+        using var stdout = new StringWriter();
+
+        var exitCode = HookCliRunner.Execute(
+            ["--test", "working"],
+            stdinReader: () => Array.Empty<byte>(),
+            sendEvent: (ev, _) =>
+            {
+                capturedEvent = ev;
+                return true;
+            },
+            stdoutWriter: stdout);
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal("{}\n", stdout.ToString());
+        Assert.NotNull(capturedEvent);
+        Assert.Equal(AgentSource.Antigravity, capturedEvent.Source);
+        Assert.Equal(AgentEventKind.ToolUse, capturedEvent.Event);
+        Assert.Equal(AgentVisualState.Working, capturedEvent.Status);
+        Assert.Equal("run_command", capturedEvent.ToolName);
+        Assert.Contains("Seekinward", capturedEvent.Summary);
+    }
 }

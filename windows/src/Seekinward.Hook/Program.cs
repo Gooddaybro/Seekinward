@@ -5,11 +5,19 @@ using Seekinward.SharedProtocol;
 try
 {
     Console.InputEncoding = Encoding.UTF8;
+}
+catch
+{
+    // Ignore console input encoding failures when stdin handle is detached or redirected oddly.
+}
+
+try
+{
     Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 }
 catch
 {
-    // Ignore console encoding failures when stdio handles are detached or redirected oddly.
+    // Ignore console output encoding failures when stdout handle is detached or redirected oddly.
 }
 
 return HookCliRunner.Execute(
