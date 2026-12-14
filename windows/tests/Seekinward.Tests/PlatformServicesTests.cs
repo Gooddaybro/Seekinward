@@ -158,6 +158,9 @@ public sealed class PlatformServicesTests
         Assert.Equal(wav.Length - 44, dataSize);
         Assert.True(dataSize > 0);
         Assert.Equal(0, dataSize % 2);
+
+        var lastSample = BinaryPrimitives.ReadInt16LittleEndian(wav.AsSpan(wav.Length - 2, 2));
+        Assert.Equal((short)0, lastSample);
     }
 
     [Fact]
@@ -165,5 +168,84 @@ public sealed class PlatformServicesTests
     {
         Assert.Empty(SoundPlayerService.SynthesizeTone(SoundOption.Mute));
         Assert.Empty(SoundPlayerService.SynthesizeTone((SoundOption)999));
+    }
+
+    [Fact]
+    public void IsFullScreenRect_NormalMaximizedFramedWindow_ReturnsFalse()
+    {
+        var monitorRect = new NativeMethods.RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
+        var maximizedOvershootRect = new NativeMethods.RECT { Left = -8, Top = -8, Right = 1928, Bottom = 1088 };
+        long framedStyle = NativeMethods.WS_CAPTION | NativeMethods.WS_THICKFRAME;
+
+        var result = ForegroundMonitor.IsFullScreenRect(
+            maximizedOvershootRect,
+            monitorRect,
+            isMaximized: true,
+            windowStyle: framedStyle);
+
+        Assert.False(result);
+    }
+
+    [Theory]
+    [InlineData(false, 0L)]
+    [InlineData(true, 0L)]
+    [InlineData(true, NativeMethods.WS_CAPTION)]
+    public void IsFullScreenRect_BorderlessFullScreenWindow_ReturnsTrue(bool isMaximized, long windowStyle)
+    {
+        var monitorRect = new NativeMethods.RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
+        var fullRect = new NativeMethods.RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
+
+        var result = ForegroundMonitor.IsFullScreenRect(
+            fullRect,
+            monitorRect,
+            isMaximized,
+            windowStyle);
+
+        Assert.True(result);
+    }
+
+    [Fact]
+    public void IsFullScreenRect_NonCoveringWindow_ReturnsFalse()
+    {
+        var monitorRect = new NativeMethods.RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
+        var partialRect = new NativeMethods.RECT { Left = 100, Top = 100, Right = 1600, Bottom = 900 };
+
+        Assert.False(ForegroundMonitor.IsFullScreenRect(partialRect, monitorRect, isMaximized: false, windowStyle: 0));
+    }
+
+    [Fact]
+    public void ForegroundMonitor_GuardsNullCtor_ZeroHwnd_AndIdempotentDispose()
+    {
+        Assert.Throws<ArgumentNullException>(() => new ForegroundMonitor(null!));
+        Assert.Null(ForegroundMonitor.ResolveAppIdForWindow(IntPtr.Zero));
+
+        using var monitor = new ForegroundMonitor(() => IntPtr.Zero);
+        monitor.Dispose();
+        monitor.Dispose();
+    }
+
+    [Fact]
+    public void BuildCandidates_StripsTrailingExeSuffix()
+    {
+        var candidates = WindowActivator.BuildCandidates("Code.exe", AgentSource.Claude);
+        Assert.Equal(["code", "claude", "windowsterminal", "powershell", "pwsh"], candidates);
+    }
+
+    [Fact]
+    public void GlobalHotKeyManager_HandlesBeforeAttach_DisabledReset_AndPostDispose()
+    {
+        using var manager = new GlobalHotKeyManager();
+
+        Assert.False(manager.Register(HotKeyPreset.AltShiftP));
+        Assert.True(manager.LastRegistrationFailed);
+
+        Assert.True(manager.Register(HotKeyPreset.Disabled));
+        Assert.False(manager.LastRegistrationFailed);
+
+        manager.Dispose();
+        manager.Dispose();
+
+        Assert.False(manager.Register(HotKeyPreset.AltShiftP));
+        Assert.False(manager.Register(HotKeyPreset.Disabled));
     }
 }

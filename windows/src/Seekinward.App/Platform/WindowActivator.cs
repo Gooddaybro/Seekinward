@@ -34,7 +34,12 @@ public sealed class WindowActivator : IWindowActivator
             }
 
             var normalized = value.Trim().ToLowerInvariant();
-            if (seen.Add(normalized))
+            if (normalized.EndsWith(".exe", StringComparison.Ordinal))
+            {
+                normalized = normalized[..^4];
+            }
+
+            if (normalized.Length > 0 && seen.Add(normalized))
             {
                 result.Add(normalized);
             }
@@ -121,6 +126,12 @@ public sealed class WindowActivator : IWindowActivator
                     return true;
                 }
 
+                var exStyle = NativeMethods.GetWindowLongPtr(hWnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+                if ((exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0)
+                {
+                    return true;
+                }
+
                 // Skip cloaked Windows 10/11 UWP or inactive virtual-desktop windows.
                 if (NativeMethods.DwmGetWindowAttribute(
                         hWnd,
@@ -159,6 +170,12 @@ public sealed class WindowActivator : IWindowActivator
             return;
         }
 
+        var targetThreadId = NativeMethods.GetWindowThreadProcessId(targetHwnd, out _);
+        if (targetThreadId == 0)
+        {
+            return;
+        }
+
         if (NativeMethods.IsIconic(targetHwnd))
         {
             _ = NativeMethods.ShowWindow(targetHwnd, NativeMethods.SW_RESTORE);
@@ -166,7 +183,6 @@ public sealed class WindowActivator : IWindowActivator
 
         var fgHwnd = NativeMethods.GetForegroundWindow();
         var fgThreadId = fgHwnd != IntPtr.Zero ? NativeMethods.GetWindowThreadProcessId(fgHwnd, out _) : 0;
-        var targetThreadId = NativeMethods.GetWindowThreadProcessId(targetHwnd, out _);
         var currentThreadId = NativeMethods.GetCurrentThreadId();
 
         var attachedToForeground = false;

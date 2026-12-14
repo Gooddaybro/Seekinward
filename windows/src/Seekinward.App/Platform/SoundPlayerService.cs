@@ -78,6 +78,7 @@ public sealed class SoundPlayerService : ISoundPlayer
         WriteWaveHeader(wav.AsSpan(0, HeaderSize), dataSize);
 
         var attackSamples = Math.Max(1, SampleRate * 6 / 1000);
+        var releaseSamples = Math.Min(sampleCount, 120);
         var phase = 0.0;
         var harmonicPhase = 0.0;
 
@@ -92,8 +93,11 @@ public sealed class SoundPlayerService : ISoundPlayer
             harmonicPhase += 2.0 * Math.PI * (freq * 1.5) / SampleRate;
 
             var attack = i < attackSamples ? (double)i / attackSamples : 1.0;
+            var release = i >= sampleCount - releaseSamples
+                ? (double)(sampleCount - 1 - i) / releaseSamples
+                : 1.0;
             var seconds = (double)i / SampleRate;
-            var envelope = attack * Math.Exp(-decayRate * seconds);
+            var envelope = attack * release * Math.Exp(-decayRate * seconds);
 
             var rawSample = (Math.Sin(phase) + harmonicRatio * Math.Sin(harmonicPhase)) / (1.0 + harmonicRatio);
             var pcm = (short)Math.Clamp(rawSample * envelope * 0.42 * short.MaxValue, short.MinValue, short.MaxValue);

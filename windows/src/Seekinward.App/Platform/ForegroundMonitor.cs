@@ -23,7 +23,7 @@ public sealed class ForegroundMonitor : IForegroundAppProvider, IDisposable
     private readonly object _sync = new();
 
     private IntPtr _winEventHook;
-    private bool _disposed;
+    private volatile bool _disposed;
     private bool _lastFullScreen;
 
     public ForegroundMonitor(Func<IntPtr> selfHwndProvider)
@@ -159,10 +159,36 @@ public sealed class ForegroundMonitor : IForegroundAppProvider, IDisposable
             return false;
         }
 
-        return rect.Left <= mi.rcMonitor.Left + 1 &&
-               rect.Top <= mi.rcMonitor.Top + 1 &&
-               rect.Right >= mi.rcMonitor.Right - 1 &&
-               rect.Bottom >= mi.rcMonitor.Bottom - 1;
+        return IsFullScreenRect(
+            rect,
+            mi.rcMonitor,
+            NativeMethods.IsZoomed(hwnd),
+            NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_STYLE).ToInt64());
+    }
+
+    internal static bool IsFullScreenRect(
+        NativeMethods.RECT windowRect,
+        NativeMethods.RECT monitorRect,
+        bool isMaximized,
+        long windowStyle)
+    {
+        if (windowRect.Right <= windowRect.Left || windowRect.Bottom <= windowRect.Top)
+        {
+            return false;
+        }
+
+        // Normal maximized framed windows can overshoot rcMonitor (auto-hide taskbar / secondary monitor); exclude them.
+        if (isMaximized &&
+            (windowStyle & NativeMethods.WS_CAPTION) == NativeMethods.WS_CAPTION &&
+            (windowStyle & NativeMethods.WS_THICKFRAME) != 0)
+        {
+            return false;
+        }
+
+        return windowRect.Left <= monitorRect.Left + 1 &&
+               windowRect.Top <= monitorRect.Top + 1 &&
+               windowRect.Right >= monitorRect.Right - 1 &&
+               windowRect.Bottom >= monitorRect.Bottom - 1;
     }
 
     public void PollFullScreenChange()
@@ -219,15 +245,22 @@ public sealed class ForegroundMonitor : IForegroundAppProvider, IDisposable
         uint dwEventThread,
         uint dwmsEventTime)
     {
-        if (_disposed)
+        try
         {
-            return;
-        }
+            if (_disposed)
+            {
+                return;
+            }
 
-        var targetHwnd = hwnd != IntPtr.Zero ? hwnd : NativeMethods.GetForegroundWindow();
-        var appId = ResolveAppIdForWindow(targetHwnd);
-        InvokeSafely(ForegroundAppChanged, appId);
-        PollFullScreenChange();
+            var targetHwnd = hwnd != IntPtr.Zero ? hwnd : NativeMethods.GetForegroundWindow();
+            var appId = ResolveAppIdForWindow(targetHwnd);
+            InvokeSafely(ForegroundAppChanged, appId);
+            PollFullScreenChange();
+        }
+        catch
+        {
+            // Never let a managed exception escape across the native user32.dll callback boundary.
+        }
     }
 
     private static string? TryGetProcessAppId(uint pid)

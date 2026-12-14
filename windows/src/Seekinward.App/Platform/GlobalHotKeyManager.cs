@@ -32,8 +32,8 @@ public sealed class GlobalHotKeyManager : IDisposable
         }
 
         Detach();
+        source.AddHook(WndProc);
         _source = source;
-        _source.AddHook(WndProc);
     }
 
     public void Detach()
@@ -48,6 +48,12 @@ public sealed class GlobalHotKeyManager : IDisposable
 
     public bool Register(HotKeyPreset preset)
     {
+        if (_disposed)
+        {
+            LastRegistrationFailed = true;
+            return false;
+        }
+
         Unregister();
 
         var mapped = MapPreset(preset);
@@ -111,7 +117,7 @@ public sealed class GlobalHotKeyManager : IDisposable
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == NativeMethods.WM_HOTKEY && wParam.ToInt32() == HotKeyId)
+        if (msg == NativeMethods.WM_HOTKEY && wParam == (IntPtr)HotKeyId)
         {
             handled = true;
             try
