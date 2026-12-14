@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -16,16 +17,20 @@ public sealed class PipeServer : IAsyncDisposable
     private readonly object _gate = new();
     private readonly string _pipeName;
     private readonly Action<AgentEvent> _onEvent;
+    private readonly PipeSecurity _pipeSecurity;
+    private readonly ConcurrentDictionary<Task, byte> _activeHandlers = new();
     private CancellationTokenSource? _cts;
     private Task? _listenLoopTask;
+    private Task? _disposeTask;
     private bool _started;
     private bool _disposed;
 
     public PipeServer(string? pipeName, Action<AgentEvent> onEvent)
     {
         ArgumentNullException.ThrowIfNull(onEvent);
-        _pipeName = SeekinwardPaths.ResolvePipeName(pipeName ?? SeekinwardPaths.DefaultPipeName);
+        _pipeName = SeekinwardPaths.NormalizePipeNameOrNull(pipeName) ?? SeekinwardPaths.DefaultPipeName;
         _onEvent = onEvent;
+        _pipeSecurity = BuildCurrentUserPipeSecurity();
     }
 
     public string PipeName => _pipeName;
@@ -41,7 +46,7 @@ public sealed class PipeServer : IAsyncDisposable
             }
 
             // Create the first listening stream synchronously so clients can connect immediately after Start().
-            var firstStream = CreateSecureServerStream(_pipeName);
+            var firstStream = CreateSecureServerStream(_pipeName, _pipeSecurity);
             var cts = new CancellationTokenSource();
             _cts = cts;
             _started = true;
@@ -49,25 +54,31 @@ public sealed class PipeServer : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        CancellationTokenSource? cts;
-        Task? listenTask;
-
+        Task disposeTask;
         lock (_gate)
         {
-            if (_disposed)
+            if (_disposeTask is not null)
             {
-                return;
+                return new ValueTask(_disposeTask);
             }
 
             _disposed = true;
-            cts = _cts;
-            listenTask = _listenLoopTask;
+            var cts = _cts;
+            var listenTask = _listenLoopTask;
             _cts = null;
             _listenLoopTask = null;
+
+            disposeTask = DisposeCoreAsync(cts, listenTask);
+            _disposeTask = disposeTask;
         }
 
+        return new ValueTask(disposeTask);
+    }
+
+    private async Task DisposeCoreAsync(CancellationTokenSource? cts, Task? listenTask)
+    {
         if (cts is not null)
         {
             try
@@ -85,7 +96,19 @@ public sealed class PipeServer : IAsyncDisposable
             {
                 await listenTask.ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            catch
+            {
+            }
+        }
+
+        var handlers = _activeHandlers.Keys.ToArray();
+        if (handlers.Length > 0)
+        {
+            try
+            {
+                await Task.WhenAll(handlers).ConfigureAwait(false);
+            }
+            catch
             {
             }
         }
@@ -93,7 +116,7 @@ public sealed class PipeServer : IAsyncDisposable
         cts?.Dispose();
     }
 
-    private static NamedPipeServerStream CreateSecureServerStream(string pipeName)
+    private static PipeSecurity BuildCurrentUserPipeSecurity()
     {
         using var identity = WindowsIdentity.GetCurrent();
         var currentUser = identity.User
@@ -102,9 +125,17 @@ public sealed class PipeServer : IAsyncDisposable
         var security = new PipeSecurity();
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         security.AddAccessRule(new PipeAccessRule(currentUser, PipeAccessRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new PipeAccessRule(
+            new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
+            PipeAccessRights.FullControl,
+            AccessControlType.Deny));
+        return security;
+    }
 
+    private static NamedPipeServerStream CreateSecureServerStream(string pipeName, PipeSecurity security)
+    {
         // PipeOptions.CurrentUserOnly cannot be combined with a non-null PipeSecurity in NamedPipeServerStreamAcl.Create;
-        // the protected ACL above already restricts full control strictly to the current user SID.
+        // the protected ACL above already restricts full control strictly to the current user SID and denies network access.
         return NamedPipeServerStreamAcl.Create(
             pipeName,
             PipeDirection.In,
@@ -123,38 +154,37 @@ public sealed class PipeServer : IAsyncDisposable
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                currentStream ??= CreateSecureServerStream(_pipeName);
-
                 try
                 {
+                    currentStream ??= CreateSecureServerStream(_pipeName, _pipeSecurity);
                     await currentStream.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     break;
                 }
-                catch (IOException)
+                catch (Exception) when (!cancellationToken.IsCancellationRequested)
                 {
-                    await currentStream.DisposeAsync().ConfigureAwait(false);
-                    currentStream = null;
-                    continue;
-                }
-                catch (ObjectDisposedException)
-                {
-                    await currentStream.DisposeAsync().ConfigureAwait(false);
-                    currentStream = null;
+                    if (currentStream is not null)
+                    {
+                        await currentStream.DisposeAsync().ConfigureAwait(false);
+                        currentStream = null;
+                    }
+
+                    try
+                    {
+                        await Task.Delay(50, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
                     continue;
                 }
 
                 var connectedStream = currentStream;
                 currentStream = null;
-
-                _ = Task.Run(() => HandleClientAsync(connectedStream, cancellationToken), CancellationToken.None);
-
-                if (!cancellationToken.IsCancellationRequested)
-                {
-                    currentStream = CreateSecureServerStream(_pipeName);
-                }
+                DispatchClientHandler(connectedStream, cancellationToken);
             }
         }
         finally
@@ -163,6 +193,25 @@ public sealed class PipeServer : IAsyncDisposable
             {
                 await currentStream.DisposeAsync().ConfigureAwait(false);
             }
+        }
+    }
+
+    private void DispatchClientHandler(NamedPipeServerStream connectedStream, CancellationToken cancellationToken)
+    {
+        var handlerTask = Task.Run(() => HandleClientAsync(connectedStream, cancellationToken), CancellationToken.None);
+        _activeHandlers.TryAdd(handlerTask, 0);
+        if (handlerTask.IsCompleted)
+        {
+            _activeHandlers.TryRemove(handlerTask, out _);
+        }
+        else
+        {
+            _ = handlerTask.ContinueWith(
+                static (t, state) => ((ConcurrentDictionary<Task, byte>)state!).TryRemove(t, out _),
+                _activeHandlers,
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
         }
     }
 
@@ -178,9 +227,9 @@ public sealed class PipeServer : IAsyncDisposable
 
             try
             {
-                while (ms.Length < MaxPayloadBytes)
+                while (ms.Length <= MaxPayloadBytes)
                 {
-                    var maxToRead = (int)Math.Min(buffer.Length, MaxPayloadBytes - ms.Length);
+                    var maxToRead = (int)Math.Min(buffer.Length, (MaxPayloadBytes + 1) - ms.Length);
                     var bytesRead = await stream.ReadAsync(buffer.AsMemory(0, maxToRead), readCts.Token).ConfigureAwait(false);
                     if (bytesRead == 0)
                     {
@@ -202,27 +251,31 @@ public sealed class PipeServer : IAsyncDisposable
                 return;
             }
 
-            DispatchPayload(ms.GetBuffer(), (int)ms.Length);
+            if (ms.Length == 0 || ms.Length > MaxPayloadBytes || serverToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            DispatchPayload(ms.GetBuffer(), (int)ms.Length, serverToken);
         }
     }
 
-    private void DispatchPayload(byte[] rawBuffer, int length)
+    private void DispatchPayload(byte[] rawBuffer, int length, CancellationToken serverToken)
     {
-        if (length <= 0)
+        if (length <= 0 || serverToken.IsCancellationRequested)
         {
             return;
         }
 
-        ReadOnlySpan<byte> payloadSpan = rawBuffer.AsSpan(0, length);
-        if (payloadSpan.Length >= 3 && payloadSpan[0] == 0xEF && payloadSpan[1] == 0xBB && payloadSpan[2] == 0xBF)
-        {
-            payloadSpan = payloadSpan[3..];
-        }
-
-        var text = Encoding.UTF8.GetString(payloadSpan);
+        var text = Encoding.UTF8.GetString(rawBuffer, 0, length);
         foreach (var rawLine in text.Split('\n'))
         {
-            var line = rawLine.Trim('\r').Trim();
+            if (serverToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var line = rawLine.Trim().TrimStart('\uFEFF').Trim();
             if (line.Length == 0)
             {
                 continue;
@@ -232,6 +285,11 @@ public sealed class PipeServer : IAsyncDisposable
             if (ev is null)
             {
                 continue;
+            }
+
+            if (serverToken.IsCancellationRequested)
+            {
+                return;
             }
 
             try

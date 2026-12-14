@@ -15,21 +15,21 @@ public static class PipeClient
             return false;
         }
 
-        var resolvedPipeName = SeekinwardPaths.ResolvePipeName(pipeName ?? SeekinwardPaths.DefaultPipeName);
+        var resolvedPipeName = SeekinwardPaths.NormalizePipeNameOrNull(pipeName) ?? SeekinwardPaths.DefaultPipeName;
         var payload = Encoding.UTF8.GetBytes(AgentEventJson.Serialize(ev) + "\n");
         return TrySendRaw(payload, resolvedPipeName, timeoutMs);
     }
 
     public static bool TrySendRaw(byte[] payload, string pipeName, int timeoutMs = 100)
     {
-        if (payload is null || payload.Length == 0 || string.IsNullOrWhiteSpace(pipeName))
+        var resolvedPipeName = SeekinwardPaths.NormalizePipeNameOrNull(pipeName);
+        if (payload is null || payload.Length == 0 || resolvedPipeName is null)
         {
             return false;
         }
 
         try
         {
-            var resolvedPipeName = SeekinwardPaths.ResolvePipeName(pipeName);
             using var client = new NamedPipeClientStream(".", resolvedPipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
             client.Connect(Math.Max(10, timeoutMs));
             client.Write(payload, 0, payload.Length);

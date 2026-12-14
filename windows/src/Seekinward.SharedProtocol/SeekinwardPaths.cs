@@ -18,24 +18,24 @@ public static class SeekinwardPaths
     public static string DefaultPipeName =>
         ResolvePipeName(Environment.GetEnvironmentVariable(PipeEnvVar));
 
-    public static string ResolvePipeName(string? overrideName)
+    public static string? NormalizePipeNameOrNull(string? raw)
     {
-        if (!string.IsNullOrWhiteSpace(overrideName))
+        if (string.IsNullOrWhiteSpace(raw))
         {
-            var trimmed = overrideName.Trim();
-            const string prefix = @"\\.\pipe\";
-            var candidate = trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                ? trimmed[prefix.Length..].Trim()
-                : trimmed;
-
-            if (!string.IsNullOrWhiteSpace(candidate))
-            {
-                return candidate;
-            }
+            return null;
         }
 
-        return BuildPipeNameForUser(Environment.UserName);
+        var trimmed = raw.Trim();
+        const string prefix = @"\\.\pipe\";
+        var candidate = trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            ? trimmed[prefix.Length..].Trim()
+            : trimmed;
+
+        return string.IsNullOrWhiteSpace(candidate) ? null : candidate;
     }
+
+    public static string ResolvePipeName(string? overrideName) =>
+        NormalizePipeNameOrNull(overrideName) ?? BuildPipeNameForUser(Environment.UserName);
 
     public static string BuildPipeNameForUser(string? userName)
     {
