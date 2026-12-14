@@ -17,10 +17,10 @@ if ($Uninstall) {
         Remove-ItemProperty -LiteralPath $runKeyPath -Name $valueName -ErrorAction SilentlyContinue
     }
     Write-Host "Removed startup entry '$valueName' from $runKeyPath."
-    exit 0
+    return
 }
 
-if (-not (Test-Path -LiteralPath $AppExe)) {
+if (-not (Test-Path -LiteralPath $AppExe -PathType Leaf)) {
     throw "Seekinward executable not found at '$AppExe'. Run .\windows\scripts\build-app.ps1 first."
 }
 $resolvedAppExe = (Resolve-Path -LiteralPath $AppExe).ProviderPath

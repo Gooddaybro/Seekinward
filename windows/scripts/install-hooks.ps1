@@ -13,10 +13,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-if (-not (Test-Path -LiteralPath $HookExe)) {
+if (-not (Test-Path -LiteralPath $HookExe -PathType Leaf)) {
     throw "Hook binary not found at '$HookExe'. Run .\windows\scripts\build-app.ps1 first."
 }
 $resolvedHookExe = (Resolve-Path -LiteralPath $HookExe).ProviderPath
+$resolvedUserHome = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($UserHome)
 
 $doAgy = [bool]$Antigravity
 $doClaude = [bool]$Claude
@@ -176,10 +177,10 @@ function Set-IdempotentHookEvent {
 # 1. Antigravity (~/.gemini/config/hooks.json)
 # Deliberately omits PreToolUse so permission gating is never altered.
 if ($doAgy) {
-    $agyPath = Join-Path $UserHome '.gemini\config\hooks.json'
+    $agyPath = Join-Path $resolvedUserHome '.gemini\config\hooks.json'
     Write-Host "==> Configuring Antigravity hooks at $agyPath"
-    Backup-ConfigFile -Path $agyPath
     $data = Read-JsonObject -Path $agyPath
+    Backup-ConfigFile -Path $agyPath
     if ($data.Contains('agentbuddy')) {
         $data.Remove('agentbuddy')
     }
@@ -212,10 +213,10 @@ if ($doAgy) {
 
 # 2. Claude Code (~/.claude/settings.json)
 if ($doClaude) {
-    $claudePath = Join-Path $UserHome '.claude\settings.json'
+    $claudePath = Join-Path $resolvedUserHome '.claude\settings.json'
     Write-Host "==> Configuring Claude Code hooks at $claudePath"
-    Backup-ConfigFile -Path $claudePath
     $data = Read-JsonObject -Path $claudePath
+    Backup-ConfigFile -Path $claudePath
     $hooks = Get-OrCreateHooksMap -RootData $data
 
     $claudeEvents = @(
@@ -246,10 +247,10 @@ if ($doClaude) {
 
 # 3. Codex (~/.codex/hooks.json)
 if ($doCodex) {
-    $codexHooksPath = Join-Path $UserHome '.codex\hooks.json'
+    $codexHooksPath = Join-Path $resolvedUserHome '.codex\hooks.json'
     Write-Host "==> Configuring Codex hooks at $codexHooksPath"
-    Backup-ConfigFile -Path $codexHooksPath
     $data = Read-JsonObject -Path $codexHooksPath
+    Backup-ConfigFile -Path $codexHooksPath
     $hooks = Get-OrCreateHooksMap -RootData $data
 
     $codexStopEntry = [ordered]@{
@@ -266,7 +267,7 @@ if ($doCodex) {
     Write-JsonFile -Path $codexHooksPath -Data $data
     Write-Host '  Merged Seekinward hooks into Codex hooks.json.'
 
-    $codexConfigPath = Join-Path $UserHome '.codex\config.toml'
+    $codexConfigPath = Join-Path $resolvedUserHome '.codex\config.toml'
     $hasCodexHooks = $false
     if (Test-Path -LiteralPath $codexConfigPath) {
         $tomlText = [System.IO.File]::ReadAllText($codexConfigPath, [System.Text.Encoding]::UTF8)
