@@ -72,6 +72,7 @@ public sealed class PixelRobotControl : FrameworkElement
     private static readonly SolidColorBrush VisorBgBrush = CreateFrozenBrush(26, 36, 56);
     private static readonly SolidColorBrush VisorRimBrush = CreateFrozenBrush(56, 71, 102);
 
+    private static readonly SolidColorBrush HitTestFillBrush = CreateFrozenBrush(0, 0, 0, 1);
     private static readonly SolidColorBrush GroundShadowBrush = CreateFrozenBrush(0, 0, 0, 56);
     private static readonly Brush WhiteBrush = Brushes.White;
     private static readonly SolidColorBrush White90Brush = CreateFrozenBrush(255, 255, 255, 230);
@@ -100,6 +101,7 @@ public sealed class PixelRobotControl : FrameworkElement
     private readonly DispatcherTimer _timer;
     private readonly ScaleTransform _hoverScale;
     private readonly Dictionary<Color, SolidColorBrush> _brushCache = new();
+    private readonly Dictionary<(string Text, double FontSize, double Dpi), FormattedText> _badgeTextCache = new();
     private int _tick;
 
     public PixelRobotControl()
@@ -222,9 +224,37 @@ public sealed class PixelRobotControl : FrameworkElement
         }
     }
 
+    private double GetSafeRobotSize() =>
+        double.IsFinite(RobotSize) && RobotSize > 0.0 ? RobotSize : 72.0;
+
+    private FormattedText GetCachedBadgeText(string badgeText, double fontSize, double dpi)
+    {
+        var key = (badgeText, fontSize, dpi);
+        if (_badgeTextCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        if (_badgeTextCache.Count >= 16)
+        {
+            _badgeTextCache.Clear();
+        }
+
+        var formatted = new FormattedText(
+            badgeText,
+            CultureInfo.InvariantCulture,
+            System.Windows.FlowDirection.LeftToRight,
+            BadgeTypeface,
+            fontSize,
+            WhiteBrush,
+            dpi);
+        _badgeTextCache[key] = formatted;
+        return formatted;
+    }
+
     private void UpdateHoverScale()
     {
-        var scale = (IsHovered && RobotSize >= HoverScaleThresholdSize) ? 1.05 : 1.0;
+        var scale = (IsHovered && GetSafeRobotSize() >= HoverScaleThresholdSize) ? 1.05 : 1.0;
         _hoverScale.ScaleX = scale;
         _hoverScale.ScaleY = scale;
     }
@@ -247,15 +277,19 @@ public sealed class PixelRobotControl : FrameworkElement
 
     protected override Size MeasureOverride(Size availableSize)
     {
-        var size = double.IsFinite(RobotSize) && RobotSize > 0.0 ? RobotSize : 72.0;
+        var size = GetSafeRobotSize();
         return new Size(size, size);
     }
 
     protected override void OnRender(DrawingContext dc)
     {
-        var safeSize = double.IsFinite(RobotSize) && RobotSize > 0.0 ? RobotSize : 72.0;
+        var safeSize = GetSafeRobotSize();
         var width = ActualWidth > 0.0 ? ActualWidth : safeSize;
         var height = ActualHeight > 0.0 ? ActualHeight : safeSize;
+
+        // Visually imperceptible 1/255 alpha fill prevents WS_EX_LAYERED click-through
+        // and eliminates hover flicker during bob/shake animations.
+        dc.DrawRectangle(HitTestFillBrush, null, new Rect(0.0, 0.0, width, height));
 
         var cell = Math.Max(1.0, Math.Floor(Math.Min(width, height) / GridSize));
         var originX = Math.Floor((width - cell * GridSize) / 2.0);
@@ -456,14 +490,7 @@ public sealed class PixelRobotControl : FrameworkElement
         {
             var badgeText = UnreadCount > 9 ? "9+" : UnreadCount.ToString(CultureInfo.InvariantCulture);
             var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-            var formatted = new FormattedText(
-                badgeText,
-                CultureInfo.InvariantCulture,
-                System.Windows.FlowDirection.LeftToRight,
-                BadgeTypeface,
-                Math.Max(10.0, safeSize * 0.16),
-                WhiteBrush,
-                dpi);
+            var formatted = GetCachedBadgeText(badgeText, Math.Max(10.0, safeSize * 0.16), dpi);
             var bw = Math.Max(18.0, formatted.Width + 10.0);
             var bh = Math.Max(16.0, formatted.Height + 2.0);
             var bx = width - bw + 2.0;

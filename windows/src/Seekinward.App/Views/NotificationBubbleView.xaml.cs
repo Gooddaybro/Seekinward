@@ -27,6 +27,7 @@ public partial class NotificationBubbleView : UserControl
     private AgentNotification? _current;
     private Color _currentAccent = Color.FromRgb(61, 158, 255);
     private bool _isHovered;
+    private bool _isCardPressed;
 
     public event Action<AgentNotification>? OpenRequested;
     public event Action<AgentNotification>? DismissRequested;
@@ -34,6 +35,14 @@ public partial class NotificationBubbleView : UserControl
     public NotificationBubbleView()
     {
         InitializeComponent();
+        Unloaded += (_, _) => ResetInteractionState();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible)
+            {
+                ResetInteractionState();
+            }
+        };
         ApplyHoverVisuals();
     }
 
@@ -42,6 +51,7 @@ public partial class NotificationBubbleView : UserControl
         ArgumentNullException.ThrowIfNull(notification);
 
         _current = notification;
+        _isCardPressed = false;
         var (r, g, b) = notification.Source.AccentRgb();
         var accent = notification.Status switch
         {
@@ -86,9 +96,19 @@ public partial class NotificationBubbleView : UserControl
 
     private void ApplyHoverVisuals()
     {
-        CardBorder.Background = GetFrozenBrush(_isHovered ? HoverCardBgColor : NormalCardBgColor);
+        ShadowBorder.Background = GetFrozenBrush(_isHovered ? HoverCardBgColor : NormalCardBgColor);
         var borderAlpha = _isHovered ? (byte)215 : (byte)140;
         CardBorder.BorderBrush = GetFrozenBrush(Color.FromArgb(borderAlpha, _currentAccent.R, _currentAccent.G, _currentAccent.B));
+    }
+
+    private void ResetInteractionState()
+    {
+        _isCardPressed = false;
+        if (_isHovered)
+        {
+            _isHovered = false;
+            ApplyHoverVisuals();
+        }
     }
 
     private void CardBorder_OnMouseEnter(object sender, MouseEventArgs e)
@@ -99,13 +119,24 @@ public partial class NotificationBubbleView : UserControl
 
     private void CardBorder_OnMouseLeave(object sender, MouseEventArgs e)
     {
-        _isHovered = false;
-        ApplyHoverVisuals();
+        ResetInteractionState();
+    }
+
+    private void CardBorder_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!IsOriginatedFromCloseButton(e.OriginalSource as DependencyObject))
+        {
+            _isCardPressed = true;
+            e.Handled = true;
+        }
     }
 
     private void CardBorder_OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (IsOriginatedFromCloseButton(e.OriginalSource as DependencyObject))
+        var wasPressed = _isCardPressed;
+        _isCardPressed = false;
+
+        if (!wasPressed || IsOriginatedFromCloseButton(e.OriginalSource as DependencyObject))
         {
             return;
         }

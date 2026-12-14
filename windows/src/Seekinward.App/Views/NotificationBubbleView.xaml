@@ -2,19 +2,27 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Width="288"
+             UseLayoutRounding="True"
              Cursor="Hand">
-    <Border x:Name="CardBorder"
-            CornerRadius="13"
-            Padding="10,9"
-            Background="#DE161B26"
-            BorderThickness="1"
-            MouseEnter="CardBorder_OnMouseEnter"
-            MouseLeave="CardBorder_OnMouseLeave"
-            MouseLeftButtonUp="CardBorder_OnMouseLeftButtonUp">
-        <Border.Effect>
-            <DropShadowEffect Color="Black" Opacity="0.45" BlurRadius="14" ShadowDepth="4" Direction="270" />
-        </Border.Effect>
-        <Grid>
+    <Grid>
+        <Border x:Name="ShadowBorder"
+                CornerRadius="13"
+                Background="#DE161B26"
+                IsHitTestVisible="False">
+            <Border.Effect>
+                <DropShadowEffect Color="Black" Opacity="0.45" BlurRadius="14" ShadowDepth="4" Direction="270" />
+            </Border.Effect>
+        </Border>
+        <Border x:Name="CardBorder"
+                CornerRadius="13"
+                Padding="10,9"
+                Background="Transparent"
+                BorderThickness="1"
+                MouseEnter="CardBorder_OnMouseEnter"
+                MouseLeave="CardBorder_OnMouseLeave"
+                MouseLeftButtonDown="CardBorder_OnMouseLeftButtonDown"
+                MouseLeftButtonUp="CardBorder_OnMouseLeftButtonUp">
+            <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="4" />
                 <ColumnDefinition Width="*" />
@@ -71,12 +79,16 @@
                             Content="✕"
                             FontSize="9"
                             FontWeight="Bold"
-                            Foreground="#B8FFFFFF"
-                            Background="#16FFFFFF"
                             BorderThickness="0"
                             Cursor="Hand"
                             ToolTip="仅关闭提醒"
                             Click="CloseButton_OnClick">
+                        <Button.Style>
+                            <Style TargetType="Button">
+                                <Setter Property="Foreground" Value="#B8FFFFFF" />
+                                <Setter Property="Background" Value="#16FFFFFF" />
+                            </Style>
+                        </Button.Style>
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
                                 <Border x:Name="CloseBg"
@@ -106,6 +118,7 @@
                            FontFamily="Segoe UI"
                            FontSize="11.5"
                            LineHeight="17"
+                           LineStackingStrategy="BlockLineHeight"
                            TextWrapping="Wrap"
                            MaxHeight="34"
                            TextTrimming="CharacterEllipsis"
@@ -137,5 +150,6 @@
                 </Grid>
             </StackPanel>
         </Grid>
-    </Border>
+        </Border>
+    </Grid>
 </UserControl>

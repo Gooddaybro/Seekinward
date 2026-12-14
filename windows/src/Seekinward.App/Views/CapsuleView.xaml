@@ -2,20 +2,29 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:views="clr-namespace:Seekinward.App.Views"
+             UseLayoutRounding="True"
              Cursor="Hand">
-    <Border x:Name="CapsuleBorder"
-            CornerRadius="18"
-            MinWidth="188"
-            MaxWidth="236"
-            Height="36"
-            Padding="10,4"
-            Background="#D8161B26"
-            BorderThickness="1"
-            BorderBrush="#33FFFFFF">
-        <Border.Effect>
-            <DropShadowEffect Color="Black" Opacity="0.4" BlurRadius="12" ShadowDepth="3" Direction="270" />
-        </Border.Effect>
-        <Grid>
+    <Grid>
+        <Border CornerRadius="18"
+                MinWidth="188"
+                MaxWidth="236"
+                Height="36"
+                Background="#D8161B26"
+                IsHitTestVisible="False">
+            <Border.Effect>
+                <DropShadowEffect Color="Black" Opacity="0.4" BlurRadius="12" ShadowDepth="3" Direction="270" />
+            </Border.Effect>
+        </Border>
+        <Border x:Name="CapsuleBorder"
+                CornerRadius="18"
+                MinWidth="188"
+                MaxWidth="236"
+                Height="36"
+                Padding="10,4"
+                Background="Transparent"
+                BorderThickness="1"
+                BorderBrush="#33FFFFFF">
+            <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
@@ -71,6 +80,7 @@
                          Width="7"
                          Height="7" />
             </Grid>
-        </Grid>
-    </Border>
+            </Grid>
+        </Border>
+    </Grid>
 </UserControl>
