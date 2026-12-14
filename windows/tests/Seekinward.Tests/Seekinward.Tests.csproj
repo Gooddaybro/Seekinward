@@ -20,5 +20,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Seekinward.SharedProtocol\Seekinward.SharedProtocol.csproj" />
+    <ProjectReference Include="..\..\src\Seekinward.Hook\Seekinward.Hook.csproj" />
   </ItemGroup>
 </Project>
