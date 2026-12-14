@@ -306,4 +306,62 @@ public sealed class HookAdapterTests
         Assert.Equal("windowsterminal", arrayJson.TargetBundleId);
         Assert.Equal(new DateTimeOffset(2026, 12, 14, 10, 0, 0, TimeSpan.Zero), arrayJson.Timestamp);
     }
+
+    [Fact]
+    public void WindowsEdgeCases_BomInvalidUtf8SurrogatesAndDriveRoots_HandledSafely()
+    {
+        // 1. Invalid UTF-8 bytes inside a JSON string (e.g. raw GBK/CP936 bytes) must not throw and should preserve valid sibling fields.
+        var prefix = Encoding.UTF8.GetBytes("""{"conversationId":"conv-bad","lastUserInput":""");
+        var badUtf8String = new byte[] { (byte)'"', 0x80, 0xFF, (byte)'"' };
+        var suffix = Encoding.UTF8.GetBytes(""","hookEventName":"Stop"}""");
+        var invalidUtf8Payload = new byte[prefix.Length + badUtf8String.Length + suffix.Length];
+        Buffer.BlockCopy(prefix, 0, invalidUtf8Payload, 0, prefix.Length);
+        Buffer.BlockCopy(badUtf8String, 0, invalidUtf8Payload, prefix.Length, badUtf8String.Length);
+        Buffer.BlockCopy(suffix, 0, invalidUtf8Payload, prefix.Length + badUtf8String.Length, suffix.Length);
+
+        var badUtf8Event = HookAdapter.Parse(AgentSource.Antigravity, payloadBytes: invalidUtf8Payload);
+        Assert.NotNull(badUtf8Event);
+        Assert.Equal("conv-bad", badUtf8Event.SessionId);
+        Assert.Equal(AgentVisualState.Done, badUtf8Event.Status);
+
+        // 2. Lone surrogate escape inside JSON string must not throw.
+        const string loneSurrogateJson = """{"conversationId":"conv-surr","lastUserInput":"\uD800","hookEventName":"Stop"}""";
+        var loneSurrEvent = HookAdapter.Parse(AgentSource.Antigravity, payloadBytes: Encoding.UTF8.GetBytes(loneSurrogateJson));
+        Assert.NotNull(loneSurrEvent);
+        Assert.Equal("conv-surr", loneSurrEvent.SessionId);
+        Assert.Equal(AgentVisualState.Done, loneSurrEvent.Status);
+
+        // 3. UTF-8 BOM-prefixed JSON and BOM-only payload.
+        var jsonBytes = Encoding.UTF8.GetBytes("""{"conversationId":"conv-bom","hookEventName":"Stop","terminationReason":"USER_CANCELED"}""");
+        var bomPayload = new byte[3 + jsonBytes.Length];
+        bomPayload[0] = 0xEF;
+        bomPayload[1] = 0xBB;
+        bomPayload[2] = 0xBF;
+        Buffer.BlockCopy(jsonBytes, 0, bomPayload, 3, jsonBytes.Length);
+
+        var bomEvent = HookAdapter.Parse(AgentSource.Antigravity, payloadBytes: bomPayload);
+        Assert.NotNull(bomEvent);
+        Assert.Equal("conv-bom", bomEvent.SessionId);
+        Assert.Equal(AgentVisualState.Idle, bomEvent.Status);
+
+        var bomOnlyEvent = HookAdapter.Parse(AgentSource.Antigravity, payloadBytes: [0xEF, 0xBB, 0xBF]);
+        Assert.NotNull(bomOnlyEvent);
+        Assert.Equal(AgentVisualState.Done, bomOnlyEvent.Status);
+
+        // 4. Emoji surrogate pair truncation must never emit a lone high surrogate.
+        Assert.Equal("a…", HookAdapter.SummarizeText("a\U0001F600b", maxLength: 3));
+        Assert.Equal("…", HookAdapter.SummarizeText("\U0001F600\U0001F600", maxLength: 2));
+
+        // 5. Windows drive roots and root slash must return null; drive-relative path extracts folder name.
+        Assert.Null(HookAdapter.ExtractWorkspaceName(@"C:\"));
+        Assert.Null(HookAdapter.ExtractWorkspaceName("C:/"));
+        Assert.Null(HookAdapter.ExtractWorkspaceName("C:"));
+        Assert.Null(HookAdapter.ExtractWorkspaceName(@"D:\\\"));
+        Assert.Null(HookAdapter.ExtractWorkspaceName("/"));
+        Assert.Equal("repo", HookAdapter.ExtractWorkspaceName("C:repo"));
+
+        // 6. FriendlyToolName guards null/whitespace.
+        Assert.Equal("tool", HookAdapter.FriendlyToolName(null));
+        Assert.Equal("tool", HookAdapter.FriendlyToolName("   "));
+    }
 }

@@ -22,13 +22,25 @@ public static class HookAdapter
         JsonDocument? doc = null;
         if (payloadBytes is { Length: > 0 })
         {
-            try
+            ReadOnlyMemory<byte> memory = payloadBytes;
+            if (memory.Length >= 3
+                && memory.Span[0] == 0xEF
+                && memory.Span[1] == 0xBB
+                && memory.Span[2] == 0xBF)
             {
-                doc = JsonDocument.Parse(payloadBytes);
+                memory = memory[3..];
             }
-            catch (JsonException)
+
+            if (memory.Length > 0)
             {
-                doc = null;
+                try
+                {
+                    doc = JsonDocument.Parse(memory);
+                }
+                catch (JsonException)
+                {
+                    doc = null;
+                }
             }
         }
 
@@ -476,34 +488,41 @@ public static class HookAdapter
             return null;
         }
 
-        var parts = raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 0)
-        {
-            return null;
-        }
-
         if (maxLength <= 0)
         {
             return string.Empty;
         }
 
-        var singleLine = string.Join(' ', parts).Trim();
+        var parts = raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var singleLine = string.Join(' ', parts);
         if (singleLine.Length <= maxLength)
         {
             return singleLine;
         }
 
-        return maxLength == 1
+        var prefixLen = maxLength - 1;
+        if (prefixLen > 0 && char.IsHighSurrogate(singleLine[prefixLen - 1]))
+        {
+            prefixLen--;
+        }
+
+        return prefixLen <= 0
             ? "…"
-            : string.Concat(singleLine.AsSpan(0, maxLength - 1), "…");
+            : string.Concat(singleLine.AsSpan(0, prefixLen), "…");
     }
 
     /// <summary>
     /// Maps a raw tool identifier to a human-friendly Chinese label.
     /// </summary>
-    public static string FriendlyToolName(string raw)
+    public static string FriendlyToolName(string? raw)
     {
-        var lower = raw.ToLowerInvariant();
+        var trimmed = NonEmpty(raw);
+        if (trimmed is null)
+        {
+            return "tool";
+        }
+
+        var lower = trimmed.ToLowerInvariant();
         if (lower.Contains("command") || lower == "bash" || lower.Contains("shell") || lower.Contains("powershell"))
         {
             return "运行终端命令";
@@ -524,7 +543,7 @@ public static class HookAdapter
         {
             return "协调子代理";
         }
-        return raw;
+        return trimmed;
     }
 
     /// <summary>
@@ -544,8 +563,11 @@ public static class HookAdapter
         }
 
         var idx = trimmed.LastIndexOfAny(['\\', '/']);
-        var segment = idx >= 0 ? trimmed[(idx + 1)..] : trimmed;
-        return string.IsNullOrWhiteSpace(segment) ? null : segment;
+        var segment = idx >= 0
+            ? trimmed[(idx + 1)..]
+            : (trimmed.Length >= 2 && char.IsAsciiLetter(trimmed[0]) && trimmed[1] == ':' ? trimmed[2..] : trimmed);
+
+        return string.IsNullOrWhiteSpace(segment) || segment.EndsWith(':') ? null : segment;
     }
 
     private static string? ExtractWorkspacePath(string? cwd, IReadOnlyList<string>? workspacePaths)
@@ -572,13 +594,34 @@ public static class HookAdapter
         return value.Trim();
     }
 
-    private static string? GetString(JsonElement? root, string property)
+    private static string? TryReadJsonString(JsonElement elem)
     {
-        if (root is null || !root.Value.TryGetProperty(property, out var prop) || prop.ValueKind != JsonValueKind.String)
+        if (elem.ValueKind != JsonValueKind.String)
         {
             return null;
         }
-        return NonEmpty(prop.GetString());
+
+        try
+        {
+            return NonEmpty(elem.GetString());
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
+    private static string? GetString(JsonElement? root, string property)
+    {
+        if (root is null || !root.Value.TryGetProperty(property, out var prop))
+        {
+            return null;
+        }
+        return TryReadJsonString(prop);
     }
 
     private static string? GetNestedString(JsonElement? root, string parentProperty, string childProperty)
@@ -615,13 +658,10 @@ public static class HookAdapter
         var list = new List<string>();
         foreach (var item in prop.EnumerateArray())
         {
-            if (item.ValueKind == JsonValueKind.String)
+            var str = TryReadJsonString(item);
+            if (str is not null)
             {
-                var str = NonEmpty(item.GetString());
-                if (str is not null)
-                {
-                    list.Add(str);
-                }
+                list.Add(str);
             }
         }
         return list.Count > 0 ? list : null;
