@@ -13,6 +13,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Seekinward.Tests", "tests\S
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Seekinward.Hook", "src\Seekinward.Hook\Seekinward.Hook.csproj", "{E62EBCD1-DF8F-4B89-B083-5D05EF5460E5}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Seekinward.App", "src\Seekinward.App\Seekinward.App.csproj", "{211B7428-7602-4272-A146-AA974DA0BDDF}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -34,10 +36,15 @@ Global
 		{E62EBCD1-DF8F-4B89-B083-5D05EF5460E5}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{E62EBCD1-DF8F-4B89-B083-5D05EF5460E5}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{E62EBCD1-DF8F-4B89-B083-5D05EF5460E5}.Release|Any CPU.Build.0 = Release|Any CPU
+		{211B7428-7602-4272-A146-AA974DA0BDDF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{211B7428-7602-4272-A146-AA974DA0BDDF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{211B7428-7602-4272-A146-AA974DA0BDDF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{211B7428-7602-4272-A146-AA974DA0BDDF}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{6BD11CC1-B09F-4CA8-B688-F07398F3D0DC} = {36D465CE-8008-441F-8190-240A6AE1C0D5}
 		{482C3A3D-90C8-4FFF-8831-4DBF76063286} = {EE7CA70B-1BC2-404C-AC22-D13DC0CAB420}
 		{E62EBCD1-DF8F-4B89-B083-5D05EF5460E5} = {36D465CE-8008-441F-8190-240A6AE1C0D5}
+		{211B7428-7602-4272-A146-AA974DA0BDDF} = {36D465CE-8008-441F-8190-240A6AE1C0D5}
 	EndGlobalSection
 EndGlobal
