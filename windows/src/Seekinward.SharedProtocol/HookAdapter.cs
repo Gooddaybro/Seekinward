@@ -520,6 +520,10 @@ public static class HookAdapter
         {
             return "检索网页信息";
         }
+        if (lower.Contains("subagent"))
+        {
+            return "协调子代理";
+        }
         return raw;
     }
 

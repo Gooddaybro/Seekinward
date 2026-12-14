@@ -143,7 +143,89 @@ public sealed class HookAdapterTests
         Assert.Equal("修改代码文件", HookAdapter.FriendlyToolName("write_to_file"));
         Assert.Equal("阅读与检索代码", HookAdapter.FriendlyToolName("grep_search"));
         Assert.Equal("检索网页信息", HookAdapter.FriendlyToolName("web_search"));
+        Assert.Equal("协调子代理", HookAdapter.FriendlyToolName("invoke_subagent"));
         Assert.Equal("custom_mcp", HookAdapter.FriendlyToolName("custom_mcp"));
+    }
+
+    [Fact]
+    public void Antigravity_AllLifecycleBranches_MapCleanly()
+    {
+        var sessionStart = HookAdapter.Parse(
+            AgentSource.Antigravity,
+            payloadBytes: Encoding.UTF8.GetBytes("""{"conversationId":"c-start","hookEventName":"SessionStart","cwd":"D:\\repo\\Seekinward"}"""));
+        Assert.NotNull(sessionStart);
+        Assert.Equal(AgentEventKind.SessionStart, sessionStart.Event);
+        Assert.Equal(AgentVisualState.Thinking, sessionStart.Status);
+        Assert.Equal("Antigravity 已启动", sessionStart.Title);
+        Assert.Equal("工作区：Seekinward", sessionStart.Summary);
+
+        var preInvocation = HookAdapter.Parse(
+            AgentSource.Antigravity,
+            payloadBytes: Encoding.UTF8.GetBytes("""{"conversationId":"c-pre","hookEventName":"PreInvocation","lastUserInput":"Check build"}"""));
+        Assert.NotNull(preInvocation);
+        Assert.Equal(AgentEventKind.Thinking, preInvocation.Event);
+        Assert.Equal(AgentVisualState.Thinking, preInvocation.Status);
+        Assert.Equal("Antigravity 思考中", preInvocation.Title);
+        Assert.Equal("Check build", preInvocation.Summary);
+
+        var postInvocation = HookAdapter.Parse(
+            AgentSource.Antigravity,
+            payloadBytes: Encoding.UTF8.GetBytes("""{"conversationId":"c-post","hookEventName":"PostInvocation"}"""));
+        Assert.NotNull(postInvocation);
+        Assert.Equal(AgentEventKind.Thinking, postInvocation.Event);
+        Assert.Equal(AgentVisualState.Thinking, postInvocation.Status);
+        Assert.Equal("Antigravity 整理结果", postInvocation.Title);
+
+        var agyToolErr = HookAdapter.Parse(
+            AgentSource.Antigravity,
+            payloadBytes: Encoding.UTF8.GetBytes("""{"hookEventName":"PostToolUse","toolCall":{"name":"edit_file"},"error":"permission denied"}"""));
+        Assert.NotNull(agyToolErr);
+        Assert.Equal(AgentVisualState.Working, agyToolErr.Status);
+        Assert.Contains("修改代码文件 失败：permission denied", agyToolErr.Summary);
+
+        var stopWithErrorField = HookAdapter.Parse(
+            AgentSource.Antigravity,
+            payloadBytes: Encoding.UTF8.GetBytes("""{"conversationId":"c-err2","hookEventName":"Stop","terminationReason":"NO_TOOL_CALL","error":"network timeout"}"""));
+        Assert.NotNull(stopWithErrorField);
+        Assert.Equal(AgentEventKind.Error, stopWithErrorField.Event);
+        Assert.Equal(AgentVisualState.Error, stopWithErrorField.Status);
+        Assert.Equal("network timeout", stopWithErrorField.Summary);
+
+        var unknownEvent = HookAdapter.Parse(
+            AgentSource.Antigravity,
+            payloadBytes: Encoding.UTF8.GetBytes("""{"conversationId":"c-unk","hookEventName":"CustomPhase"}"""));
+        Assert.NotNull(unknownEvent);
+        Assert.Equal(AgentEventKind.Thinking, unknownEvent.Event);
+        Assert.Equal(AgentVisualState.Thinking, unknownEvent.Status);
+        Assert.Equal("CustomPhase", unknownEvent.Summary);
+    }
+
+    [Fact]
+    public void Claude_AllLifecycleBranches_MapCleanly()
+    {
+        var promptSubmit = HookAdapter.Parse(
+            AgentSource.Claude,
+            payloadBytes: Encoding.UTF8.GetBytes("""{"session_id":"claude-p","hook_event_name":"UserPromptSubmit","prompt":"Add unit tests"}"""));
+        Assert.NotNull(promptSubmit);
+        Assert.Equal(AgentEventKind.Thinking, promptSubmit.Event);
+        Assert.Equal(AgentVisualState.Thinking, promptSubmit.Status);
+        Assert.Equal("Add unit tests", promptSubmit.Summary);
+
+        var postToolUse = HookAdapter.Parse(
+            AgentSource.Claude,
+            payloadBytes: Encoding.UTF8.GetBytes("""{"session_id":"claude-t","hook_event_name":"PostToolUse","tool_name":"invoke_subagent"}"""));
+        Assert.NotNull(postToolUse);
+        Assert.Equal(AgentEventKind.ToolUse, postToolUse.Event);
+        Assert.Equal(AgentVisualState.Working, postToolUse.Status);
+        Assert.Equal("执行：协调子代理", postToolUse.Summary);
+
+        var elicitation = HookAdapter.Parse(
+            AgentSource.Claude,
+            eventHint: "Notification",
+            payloadBytes: Encoding.UTF8.GetBytes("""{"session_id":"claude-e","notification_type":"elicitation_dialog","message":"Need input"}"""));
+        Assert.NotNull(elicitation);
+        Assert.Equal(AgentVisualState.Waiting, elicitation.Status);
+        Assert.Equal("Claude Code 等待审批", elicitation.Title);
 
         var claudeOtherNotif = HookAdapter.Parse(
             AgentSource.Claude,
@@ -153,6 +235,26 @@ public sealed class HookAdapterTests
         Assert.Equal("Claude Code 需要你的关注", claudeOtherNotif.Title);
         Assert.Equal(AgentVisualState.Waiting, claudeOtherNotif.Status);
 
+        var normalStop = HookAdapter.Parse(
+            AgentSource.Claude,
+            payloadBytes: Encoding.UTF8.GetBytes("""{"session_id":"claude-done","hook_event_name":"Stop","cwd":"D:\\git\\Seekinward"}"""));
+        Assert.NotNull(normalStop);
+        Assert.Equal(AgentEventKind.Stop, normalStop.Event);
+        Assert.Equal(AgentVisualState.Done, normalStop.Status);
+        Assert.Equal("Seekinward 本轮任务已完成", normalStop.Summary);
+
+        var unknownEvent = HookAdapter.Parse(
+            AgentSource.Claude,
+            payloadBytes: Encoding.UTF8.GetBytes("""{"session_id":"claude-unk","hook_event_name":"SubagentStop"}"""));
+        Assert.NotNull(unknownEvent);
+        Assert.Equal(AgentEventKind.Thinking, unknownEvent.Event);
+        Assert.Equal(AgentVisualState.Thinking, unknownEvent.Status);
+        Assert.Equal("SubagentStop", unknownEvent.Summary);
+    }
+
+    [Fact]
+    public void Codex_AllKeywordBranches_And_FailOpenEdgeCases_MapCleanly()
+    {
         var codexError = HookAdapter.Parse(
             AgentSource.Codex,
             payloadBytes: Encoding.UTF8.GetBytes("""{"type":"turn_failed","last_assistant_message":"boom"}"""));
@@ -160,11 +262,48 @@ public sealed class HookAdapterTests
         Assert.Equal(AgentVisualState.Error, codexError.Status);
         Assert.Equal("boom", codexError.Summary);
 
-        var agyToolErr = HookAdapter.Parse(
-            AgentSource.Antigravity,
-            payloadBytes: Encoding.UTF8.GetBytes("""{"hookEventName":"PostToolUse","toolCall":{"name":"edit_file"},"error":"permission denied"}"""));
-        Assert.NotNull(agyToolErr);
-        Assert.Equal(AgentVisualState.Working, agyToolErr.Status);
-        Assert.Contains("修改代码文件 失败：permission denied", agyToolErr.Summary);
+        var codexTool = HookAdapter.Parse(
+            AgentSource.Codex,
+            payloadBytes: Encoding.UTF8.GetBytes("""{"hook_event_name":"tool_call","toolName":"read_file"}"""));
+        Assert.NotNull(codexTool);
+        Assert.Equal(AgentEventKind.ToolUse, codexTool.Event);
+        Assert.Equal(AgentVisualState.Working, codexTool.Status);
+        Assert.Equal("执行：阅读与检索代码", codexTool.Summary);
+
+        var codexThinking = HookAdapter.Parse(
+            AgentSource.Codex,
+            payloadBytes: Encoding.UTF8.GetBytes("""{"type":"turn_start","input_messages":["Plan architecture"]}"""));
+        Assert.NotNull(codexThinking);
+        Assert.Equal(AgentEventKind.Thinking, codexThinking.Event);
+        Assert.Equal(AgentVisualState.Thinking, codexThinking.Status);
+        Assert.Equal("Plan architecture", codexThinking.Summary);
+
+        var codexDefault = HookAdapter.Parse(
+            AgentSource.Codex,
+            payloadBytes: Encoding.UTF8.GetBytes("""{"type":"turn_completed","cwd":"D:\\repo\\App"}"""));
+        Assert.NotNull(codexDefault);
+        Assert.Equal(AgentEventKind.Stop, codexDefault.Event);
+        Assert.Equal(AgentVisualState.Done, codexDefault.Status);
+        Assert.Equal("App 任务已完成", codexDefault.Summary);
+
+        var nullBytes = HookAdapter.Parse(AgentSource.Antigravity, eventHint: "Stop", payloadBytes: null);
+        Assert.NotNull(nullBytes);
+        Assert.Equal(AgentVisualState.Done, nullBytes.Status);
+
+        var emptyBytes = HookAdapter.Parse(AgentSource.Claude, eventHint: "Stop", payloadBytes: Array.Empty<byte>());
+        Assert.NotNull(emptyBytes);
+        Assert.Equal(AgentVisualState.Done, emptyBytes.Status);
+
+        var customNow = new DateTimeOffset(2026, 12, 14, 18, 0, 0, TimeSpan.FromHours(8));
+        var arrayJson = HookAdapter.Parse(
+            AgentSource.Codex,
+            eventHint: "Stop",
+            payloadBytes: Encoding.UTF8.GetBytes("[]"),
+            targetOverride: "  WindowsTerminal  ",
+            now: customNow);
+        Assert.NotNull(arrayJson);
+        Assert.Equal(AgentVisualState.Done, arrayJson.Status);
+        Assert.Equal("windowsterminal", arrayJson.TargetBundleId);
+        Assert.Equal(new DateTimeOffset(2026, 12, 14, 10, 0, 0, TimeSpan.Zero), arrayJson.Timestamp);
     }
 }
