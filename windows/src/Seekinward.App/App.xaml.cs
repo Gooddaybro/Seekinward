@@ -21,6 +21,8 @@ public partial class App : Application
     private Mutex? _singleInstanceMutex;
     private bool _ownsMutex;
     private volatile bool _isExiting;
+    private int _refreshQueued;
+    private int _menuRebuildQueued;
 
     private ForegroundMonitor? _foregroundMonitor;
     private GlobalHotKeyManager? _hotKeyManager;
@@ -72,10 +74,10 @@ public partial class App : Application
             },
             onDockPreset: preset => _window?.DockTo(preset),
             onPreviewSound: opt => _soundPlayer?.Play(opt),
-            onQuit: () => Shutdown(0));
+            onQuit: () => PostToUi(() => Shutdown(0)));
 
-        _store.OnStateChanged += () => PostToUi(() => _window?.RefreshVisualsAndLayout());
-        _store.OnMenuNeedsUpdate += () => PostToUi(() => _tray?.RebuildMenu());
+        _store.OnStateChanged += QueueWindowRefresh;
+        _store.OnMenuNeedsUpdate += QueueMenuRebuild;
         _store.OnAutoShowRequested += () => PostToUi(() => SetUserHidden(false));
         _store.OnFullScreenBehaviorChanged += hide => PostToUi(() =>
         {
@@ -84,6 +86,7 @@ public partial class App : Application
                 return;
             }
 
+            _foregroundMonitor?.PollFullScreenChange();
             _fullScreenHidden = hide && (_foregroundMonitor?.IsForegroundFullScreen() ?? false);
             _window.ApplyVisibility(_store.IsPanelHidden, _fullScreenHidden);
         });
@@ -154,21 +157,22 @@ public partial class App : Application
         _window.RestoreOrDockDefault();
         _ = new WindowInteropHelper(_window).EnsureHandle();
         _fullScreenHidden = _store.HideInFullScreen && _foregroundMonitor.IsForegroundFullScreen();
+        _foregroundMonitor.PollFullScreenChange();
         _window.ApplyVisibility(_store.IsPanelHidden, _fullScreenHidden);
-        _tray.RebuildMenu();
+        QueueMenuRebuild();
     }
 
-    private void PostToUi(Action action)
+    private bool PostToUi(Action action)
     {
         if (_isExiting)
         {
-            return;
+            return false;
         }
 
         var dispatcher = Dispatcher;
         if (dispatcher is null || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
         {
-            return;
+            return false;
         }
 
         _ = dispatcher.BeginInvoke(() =>
@@ -180,6 +184,41 @@ public partial class App : Application
 
             action();
         });
+        return true;
+    }
+
+    private void QueueWindowRefresh()
+    {
+        if (_isExiting || Interlocked.Exchange(ref _refreshQueued, 1) == 1)
+        {
+            return;
+        }
+
+        if (!PostToUi(() =>
+        {
+            Interlocked.Exchange(ref _refreshQueued, 0);
+            _window?.RefreshVisualsAndLayout();
+        }))
+        {
+            Interlocked.Exchange(ref _refreshQueued, 0);
+        }
+    }
+
+    private void QueueMenuRebuild()
+    {
+        if (_isExiting || Interlocked.Exchange(ref _menuRebuildQueued, 1) == 1)
+        {
+            return;
+        }
+
+        if (!PostToUi(() =>
+        {
+            Interlocked.Exchange(ref _menuRebuildQueued, 0);
+            _tray?.RebuildMenu();
+        }))
+        {
+            Interlocked.Exchange(ref _menuRebuildQueued, 0);
+        }
     }
 
     private void ApplyHotKey(HotKeyPreset preset)
@@ -191,7 +230,7 @@ public partial class App : Application
 
         _hotKeyManager.Register(preset);
         _store.HotKeyRegistrationFailed = _hotKeyManager.LastRegistrationFailed;
-        _tray?.RebuildMenu();
+        QueueMenuRebuild();
     }
 
     private void SetUserHidden(bool hidden)
@@ -203,7 +242,7 @@ public partial class App : Application
 
         _store.IsPanelHidden = hidden;
         _window.ApplyVisibility(hidden, _fullScreenHidden);
-        _tray?.RebuildMenu();
+        QueueMenuRebuild();
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -223,6 +262,7 @@ public partial class App : Application
         {
             try
             {
+                _window.AllowClose = true;
                 _window.Close();
             }
             catch

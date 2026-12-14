@@ -16,6 +16,7 @@ namespace Seekinward.App.Views;
 public sealed class TrayIconController : IDisposable
 {
     private const int MaxNotifyIconTextLength = 63;
+    private const int MaxHistorySummaryLength = 64;
 
     private readonly AgentStateStore _store;
     private readonly Action _onToggleVisibility;
@@ -224,8 +225,8 @@ public sealed class TrayIconController : IDisposable
             {
                 var e = entry;
                 var localTime = e.CreatedAt.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
-                var singleLineSummary = SanitizeSingleLine(e.Summary);
-                var label = EscapeMenuText($"[{e.Source.ShortTag()}] {localTime} · {singleLineSummary}");
+                var summary = FormatHistorySummary(e.Summary);
+                var label = EscapeMenuText($"[{e.Source.ShortTag()}] {localTime} · {summary}");
                 historyRoot.DropDownItems.Add(new ToolStripMenuItem(label, null, (_, _) => _store.AcknowledgeAndActivate(e)));
             }
         }
@@ -282,6 +283,14 @@ public sealed class TrayIconController : IDisposable
 
     private static string EscapeMenuText(string? text) =>
         string.IsNullOrEmpty(text) ? string.Empty : text.Replace("&", "&&", StringComparison.Ordinal);
+
+    private static string FormatHistorySummary(string? text)
+    {
+        var singleLine = SanitizeSingleLine(text);
+        return singleLine.Length > MaxHistorySummaryLength
+            ? string.Concat(singleLine.AsSpan(0, MaxHistorySummaryLength - 1), "…")
+            : singleLine;
+    }
 
     private static string SanitizeSingleLine(string? text) =>
         string.IsNullOrEmpty(text)
@@ -347,8 +356,17 @@ public sealed class TrayIconController : IDisposable
         }
 
         var previousIcon = _currentIcon;
-        _currentIcon = nextIcon;
-        _notifyIcon.Icon = nextIcon;
+        try
+        {
+            _notifyIcon.Icon = nextIcon;
+            _currentIcon = nextIcon;
+        }
+        catch
+        {
+            nextIcon.Dispose();
+            throw;
+        }
+
         previousIcon?.Dispose();
     }
 

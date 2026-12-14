@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -43,12 +44,16 @@ public partial class FloatingCompanionWindow : Window
     private readonly Dictionary<Color, SolidColorBrush> _brushCache = new();
 
     private HwndSource? _hwndSource;
+    private ContextMenu? _activeContextMenu;
+    private Guid? _boundNotificationId;
     private bool _isMouseDown;
     private bool _isDragging;
     private Point _dragStartScreenDip;
     private double _windowStartLeft;
     private double _windowStartTop;
     private DateTime _lastClickTime = DateTime.MinValue;
+
+    public bool AllowClose { get; set; }
 
     public event Action? HideRequested;
 
@@ -148,6 +153,18 @@ public partial class FloatingCompanionWindow : Window
         var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
         exStyle |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_TOPMOST;
         _ = NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(exStyle));
+        _ = NativeMethods.SetWindowPos(
+            hwnd,
+            IntPtr.Zero,
+            0,
+            0,
+            0,
+            0,
+            NativeMethods.SWP_NOMOVE
+            | NativeMethods.SWP_NOSIZE
+            | NativeMethods.SWP_NOZORDER
+            | NativeMethods.SWP_NOACTIVATE
+            | NativeMethods.SWP_FRAMECHANGED);
 
         if (_hwndSource is not null)
         {
@@ -162,9 +179,22 @@ public partial class FloatingCompanionWindow : Window
         }
     }
 
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!AllowClose)
+        {
+            e.Cancel = true;
+            HideRequested?.Invoke();
+            return;
+        }
+
+        base.OnClosing(e);
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         _snapTimer.Stop();
+        CloseActiveContextMenu();
         CancelDragInteraction();
 
         if (_hwndSource is not null)
@@ -210,9 +240,12 @@ public partial class FloatingCompanionWindow : Window
         CapsuleStatus.UpdateView(state, source, _store.CapsuleStatusText, _store.UnreadNotifications.Count);
 
         var hotKeyHint = _store.HotKeyPreset == HotKeyPreset.Disabled ? string.Empty : $" ({_store.HotKeyPreset.ShortDisplay()})";
+        var hideHint = _store.HotKeyPreset == HotKeyPreset.Disabled
+            ? "左上角按钮隐藏"
+            : $"左上角按钮或 {_store.HotKeyPreset.ShortDisplay()} 隐藏";
         QuickHideButton.ToolTip = $"隐藏小机器人 {BrandNames.RobotName}{hotKeyHint}";
         CompanionHost.ToolTip = isPet
-            ? $"小机器人 {BrandNames.RobotName} · 拖拽停靠边缘 · 双击唤起窗口 · 左上角按钮或 {_store.HotKeyPreset.ShortDisplay()} 隐藏"
+            ? $"小机器人 {BrandNames.RobotName} · 拖拽停靠边缘 · 双击唤起窗口 · {hideHint}"
             : $"{BrandNames.ProjectName} · 拖拽停靠顶部或角落 · 点击唤起窗口";
 
         var hAlign = _store.AlignLeading ? HorizontalAlignment.Left : HorizontalAlignment.Right;
@@ -225,14 +258,23 @@ public partial class FloatingCompanionWindow : Window
         object? overlay = null;
         if (_store.ShouldShowBubbleStack && _store.UnreadNotifications.Count > 0)
         {
-            _bubbleView.Bind(_store.UnreadNotifications[0]);
+            var topNotification = _store.UnreadNotifications[0];
+            if (_boundNotificationId != topNotification.Id)
+            {
+                _bubbleView.Bind(topNotification);
+                _boundNotificationId = topNotification.Id;
+            }
             overlay = _bubbleView;
         }
-        else if (isPet && !string.IsNullOrWhiteSpace(_store.LiveActivitySubtitle))
+        else
         {
-            _liveActivityDot.Fill = GetFrozenBrush(accent);
-            _liveActivityText.Text = _store.LiveActivitySubtitle;
-            overlay = _liveActivityPill;
+            _boundNotificationId = null;
+            if (isPet && !string.IsNullOrWhiteSpace(_store.LiveActivitySubtitle))
+            {
+                _liveActivityDot.Fill = GetFrozenBrush(accent);
+                _liveActivityText.Text = _store.LiveActivitySubtitle;
+                overlay = _liveActivityPill;
+            }
         }
 
         if (_store.BubbleBelow)
@@ -301,6 +343,7 @@ public partial class FloatingCompanionWindow : Window
         if (shouldHide)
         {
             _snapTimer.Stop();
+            CloseActiveContextMenu();
             CancelDragInteraction();
             _store.IsHovered = false;
             RobotView.IsHovered = false;
@@ -319,6 +362,20 @@ public partial class FloatingCompanionWindow : Window
             }
 
             Topmost = true;
+            var hwnd = WindowHandle;
+            if (hwnd != IntPtr.Zero)
+            {
+                _ = NativeMethods.SetWindowPos(
+                    hwnd,
+                    NativeMethods.HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    NativeMethods.SWP_NOMOVE
+                    | NativeMethods.SWP_NOSIZE
+                    | NativeMethods.SWP_NOACTIVATE);
+            }
         }
     }
 
@@ -534,6 +591,15 @@ public partial class FloatingCompanionWindow : Window
         }
     }
 
+    private void CloseActiveContextMenu()
+    {
+        if (_activeContextMenu is not null)
+        {
+            _activeContextMenu.IsOpen = false;
+            _activeContextMenu = null;
+        }
+    }
+
     private bool IsOriginatedFromQuickHideButton(DependencyObject? source)
     {
         var current = source;
@@ -578,13 +644,17 @@ public partial class FloatingCompanionWindow : Window
             return;
         }
 
+        if (!CompanionHost.CaptureMouse())
+        {
+            return;
+        }
+
         _snapTimer.Stop();
         _isMouseDown = true;
         _isDragging = false;
         _dragStartScreenDip = GetCursorDip();
         _windowStartLeft = double.IsNaN(Left) ? 0.0 : Left;
         _windowStartTop = double.IsNaN(Top) ? 0.0 : Top;
-        _ = CompanionHost.CaptureMouse();
         e.Handled = true;
     }
 
@@ -595,12 +665,32 @@ public partial class FloatingCompanionWindow : Window
             return;
         }
 
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            var wasDragging = _isDragging;
+            CancelDragInteraction();
+            if (wasDragging && IsVisible)
+            {
+                _snapTimer.Stop();
+                _snapTimer.Start();
+            }
+
+            if (!IsMouseOver)
+            {
+                _store.IsHovered = false;
+                RobotView.IsHovered = false;
+                QuickHideButton.Visibility = Visibility.Collapsed;
+            }
+            return;
+        }
+
         var current = GetCursorDip();
         var dx = current.X - _dragStartScreenDip.X;
         var dy = current.Y - _dragStartScreenDip.Y;
         if (!_isDragging && (Math.Abs(dx) > 4.0 || Math.Abs(dy) > 4.0))
         {
             _isDragging = true;
+            _lastClickTime = DateTime.MinValue;
         }
 
         if (_isDragging)
@@ -689,6 +779,8 @@ public partial class FloatingCompanionWindow : Window
             return;
         }
 
+        CloseActiveContextMenu();
+
         var menu = new ContextMenu();
         var hk = _store.HotKeyPreset == HotKeyPreset.Disabled ? string.Empty : $" ({_store.HotKeyPreset.ShortDisplay()})";
 
@@ -744,6 +836,14 @@ public partial class FloatingCompanionWindow : Window
         }
         menu.Items.Add(testRoot);
 
+        menu.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_activeContextMenu, menu))
+            {
+                _activeContextMenu = null;
+            }
+        };
+        _activeContextMenu = menu;
         menu.PlacementTarget = CompanionHost;
         menu.IsOpen = true;
         e.Handled = true;

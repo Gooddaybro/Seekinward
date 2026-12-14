@@ -50,6 +50,11 @@ public partial class NotificationBubbleView : UserControl
     {
         ArgumentNullException.ThrowIfNull(notification);
 
+        if (_current is not null && _current.Id == notification.Id && _current == notification)
+        {
+            return;
+        }
+
         _current = notification;
         _isCardPressed = false;
         var (r, g, b) = notification.Source.AccentRgb();
