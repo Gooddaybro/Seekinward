@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -144,11 +145,35 @@ public static class AgentEnumParsers
     }
 }
 
+internal static class JsonReaderTokenHelper
+{
+    public static bool TryReadString(ref Utf8JsonReader reader, out string? value)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            value = reader.GetString();
+            return true;
+        }
+
+        if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+        {
+            reader.Skip();
+        }
+
+        value = null;
+        return false;
+    }
+}
+
 internal sealed class AgentSourceJsonConverter : JsonConverter<AgentSource>
 {
     public override AgentSource Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
-        var raw = reader.GetString();
+        if (!JsonReaderTokenHelper.TryReadString(ref reader, out var raw))
+        {
+            return AgentSource.Custom;
+        }
+
         return AgentSourceExtensions.TryParseSource(raw, out var value) ? value : AgentSource.Custom;
     }
 
@@ -160,7 +185,11 @@ internal sealed class AgentEventKindJsonConverter : JsonConverter<AgentEventKind
 {
     public override AgentEventKind Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
-        var raw = reader.GetString();
+        if (!JsonReaderTokenHelper.TryReadString(ref reader, out var raw))
+        {
+            return AgentEventKind.Stop;
+        }
+
         return AgentEnumParsers.TryParseEventKind(raw, out var value) ? value : AgentEventKind.Stop;
     }
 
@@ -172,7 +201,11 @@ internal sealed class AgentVisualStateJsonConverter : JsonConverter<AgentVisualS
 {
     public override AgentVisualState Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
-        var raw = reader.GetString();
+        if (!JsonReaderTokenHelper.TryReadString(ref reader, out var raw))
+        {
+            return AgentVisualState.Done;
+        }
+
         return AgentEnumParsers.TryParseVisualState(raw, out var value) ? value : AgentVisualState.Done;
     }
 
@@ -184,7 +217,12 @@ internal sealed class Iso8601UtcDateTimeOffsetConverter : JsonConverter<DateTime
 {
     public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
-        if (reader.TokenType == JsonTokenType.String && DateTimeOffset.TryParse(reader.GetString(), out var dto))
+        if (JsonReaderTokenHelper.TryReadString(ref reader, out var raw) &&
+            DateTimeOffset.TryParse(
+                raw,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var dto))
         {
             return dto.ToUniversalTime();
         }
@@ -192,7 +230,7 @@ internal sealed class Iso8601UtcDateTimeOffsetConverter : JsonConverter<DateTime
     }
 
     public override void Write(Utf8JsonWriter writer, DateTimeOffset value, JsonSerializerOptions options) =>
-        writer.WriteStringValue(value.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"));
+        writer.WriteStringValue(value.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture));
 }
 
 public sealed record AgentEvent
@@ -229,12 +267,13 @@ public static class AgentEventJson
         opts.Converters.Add(new AgentEventKindJsonConverter());
         opts.Converters.Add(new AgentVisualStateJsonConverter());
         opts.Converters.Add(new Iso8601UtcDateTimeOffsetConverter());
+        opts.MakeReadOnly(populateMissingResolver: true);
         return opts;
     }
 
     public static string Serialize(AgentEvent ev) => JsonSerializer.Serialize(ev, Options);
 
-    public static AgentEvent? Deserialize(string json)
+    public static AgentEvent? Deserialize(string? json)
     {
         if (string.IsNullOrWhiteSpace(json))
         {

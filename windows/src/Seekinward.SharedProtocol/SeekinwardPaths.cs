@@ -24,9 +24,14 @@ public static class SeekinwardPaths
         {
             var trimmed = overrideName.Trim();
             const string prefix = @"\\.\pipe\";
-            return trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                ? trimmed[prefix.Length..]
+            var candidate = trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                ? trimmed[prefix.Length..].Trim()
                 : trimmed;
+
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                return candidate;
+            }
         }
 
         return BuildPipeNameForUser(Environment.UserName);
