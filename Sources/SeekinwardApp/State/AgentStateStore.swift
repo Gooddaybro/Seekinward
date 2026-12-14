@@ -435,7 +435,7 @@ final class AgentStateStore {
         case .idle: "\(source.displayName) 已复位"
         }
         let summary: String = switch status {
-        case .done: "已完成 Seekinward 原生桌面通知验证，点击气泡直接回到窗口"
+        case .done: "小机器人 Seekinward 已完成原生桌面通知验证，点击气泡直接回到窗口"
         case .error: "示例报错：单元测试 exit status 1，点击切回排查"
         case .waiting: "请求运行终端命令 `swift test`，等你确认"
         case .working: "正在运行终端命令并验证编译..."

@@ -32,7 +32,7 @@ struct CompanionRootView: View {
                 onHide()
             }
 
-            Button(store.displayMode == .pet ? "切换为极简悬浮胶囊" : "切换为像素小机器人") {
+            Button(store.displayMode == .pet ? "切换为极简悬浮胶囊" : "切换为像素小机器人 Seekinward") {
                 store.displayMode = (store.displayMode == .pet) ? .capsule : .pet
             }
 
@@ -114,8 +114,8 @@ struct CompanionRootView: View {
 
     private var hideMenuTitle: String {
         store.hotKeyPreset == .disabled
-            ? "隐藏桌面小机器人"
-            : "隐藏桌面小机器人 (\(store.hotKeyPreset.shortDisplay))"
+            ? "隐藏小机器人 Seekinward"
+            : "隐藏小机器人 Seekinward (\(store.hotKeyPreset.shortDisplay))"
     }
 
     @ViewBuilder

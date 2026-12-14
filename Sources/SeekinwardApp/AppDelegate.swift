@@ -195,7 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case .idle: "cpu"
             }
         }
-        if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Seekinward") {
+        if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "AI Agent 桌面伴侣与统一通知小管家 · Seekinward") {
             image.isTemplate = true
             button.image = image
         }
@@ -207,11 +207,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         updateStatusItemAppearance()
         let menu = NSMenu()
 
+        let projectHeader = NSMenuItem(title: "AI Agent 桌面伴侣与统一通知小管家", action: nil, keyEquivalent: "")
+        projectHeader.isEnabled = false
+        menu.addItem(projectHeader)
+
         // Primary Show / Hide toggle right at the top for instant access
         let hotkeySuffix = store.hotKeyPreset == .disabled ? "" : " (\(store.hotKeyPreset.shortDisplay))"
         let toggleTitle = store.isPanelHidden
-            ? "显示桌面小机器人\(hotkeySuffix)"
-            : "隐藏桌面小机器人\(hotkeySuffix)"
+            ? "显示小机器人 Seekinward\(hotkeySuffix)"
+            : "隐藏小机器人 Seekinward\(hotkeySuffix)"
         let topToggleItem = NSMenuItem(
             title: toggleTitle,
             action: #selector(togglePanelVisibility),
@@ -383,7 +387,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "退出 Seekinward", action: #selector(quitApp), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "退出小管家", action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
