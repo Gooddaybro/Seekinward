@@ -123,6 +123,7 @@ public sealed class PipeServer : IAsyncDisposable
             ?? throw new InvalidOperationException("Current Windows user SID is unavailable.");
 
         var security = new PipeSecurity();
+        security.SetOwner(currentUser);
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         security.AddAccessRule(new PipeAccessRule(currentUser, PipeAccessRights.FullControl, AccessControlType.Allow));
         security.AddAccessRule(new PipeAccessRule(

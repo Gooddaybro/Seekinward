@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.IO.Pipes;
+using System.Security.Principal;
 using System.Text;
 using Seekinward.SharedProtocol;
 using Xunit;
@@ -242,5 +244,38 @@ public sealed class PipeTransportTests
         Assert.True(handlerCompleted);
         Assert.False(PipeClient.TrySend(CreateSampleEvent("after-dispose"), pipeName, timeoutMs: 100));
         Assert.False(callbackAfterDispose);
+    }
+
+    [Fact]
+    public void PipeClient_IsTrustedPipeOwner_AcceptsCurrentUserAndBuiltinAdmins_RejectsOthers()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        var currentUser = identity.User!;
+        var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var everyone = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
+        var network = new SecurityIdentifier(WellKnownSidType.NetworkSid, null);
+
+        Assert.True(PipeClient.IsTrustedPipeOwner(currentUser, currentUser));
+        Assert.True(PipeClient.IsTrustedPipeOwner(admins, currentUser));
+        Assert.False(PipeClient.IsTrustedPipeOwner(everyone, currentUser));
+        Assert.False(PipeClient.IsTrustedPipeOwner(network, currentUser));
+        Assert.False(PipeClient.IsTrustedPipeOwner(null, currentUser));
+        Assert.False(PipeClient.IsTrustedPipeOwner(currentUser, null));
+    }
+
+    [Fact]
+    public async Task PipeServer_SetsPipeOwnerToCurrentUser()
+    {
+        var pipeName = UniquePipeName("owner");
+        await using var server = new PipeServer(pipeName, _ => { });
+        server.Start();
+
+        using var identity = WindowsIdentity.GetCurrent();
+        var currentUser = identity.User!;
+        using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.Out, PipeOptions.None);
+        client.Connect(500);
+        var owner = client.GetAccessControl().GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+
+        Assert.Equal(currentUser, owner);
     }
 }

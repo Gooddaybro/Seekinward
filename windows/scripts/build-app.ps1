@@ -34,6 +34,10 @@ if ($runningApp) {
     $runningApp | Stop-Process -Force -ErrorAction SilentlyContinue
     $runningApp | Wait-Process -Timeout 5 -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 150
+    $stillRunning = Get-Process -Name 'Seekinward' -ErrorAction SilentlyContinue
+    if ($stillRunning) {
+        throw 'Seekinward.exe is still running (likely started as Administrator). Please right-click the tray icon -> 退出小管家, then re-run build-app.ps1.'
+    }
 }
 
 Write-Host "==> Publishing Seekinward.App (Release) to $resolvedInstallDir..."
